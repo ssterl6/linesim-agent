@@ -67,6 +67,14 @@ class GateReport:
         return [c for c in self.checks if c.status == "warn"]
 
 
+class GateFailed(Exception):
+    """The current line fails the validation gate, so there is no trustworthy baseline to work from."""
+
+    def __init__(self, gate: GateReport):
+        super().__init__("the current line fails the validation gate")
+        self.gate = gate
+
+
 # --------------------------------------------------------------------------
 # Checks on the spec (before looking at any results)
 # --------------------------------------------------------------------------

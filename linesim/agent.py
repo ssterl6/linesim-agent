@@ -1,12 +1,14 @@
 """The LLM agent: plain-English description in, validated simulation results out.
 
 Design rule (see spec.py): the LLM never writes simulation code and never
-computes a number. It can only call three tools:
+computes a number. It can only call five tools:
 
-    set_line_spec     submit a line as JSON. It is validated against the
-                      schema; any errors go back to the LLM so it can fix them.
-    run_simulation    run replications and the validation gate on that line.
-    compare_scenario  paired what-if comparison (more machines, bigger buffer).
+    set_line_spec         submit a line as JSON. It is validated against the
+                          schema; any errors go back to the LLM so it can fix them.
+    run_simulation        run replications and the validation gate on that line.
+    compare_scenario      paired what-if comparison (more machines, bigger buffer).
+    suggest_improvements  try every one-step change and rank them (improve.py).
+    simulate_shifts       parts per shift, day and week in real working hours (shifts.py).
 
 Every number in the agent's reply comes from a tool result. When the
 validation gate fails, run_simulation withholds the numbers, so the agent
@@ -36,9 +38,11 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from .experiment import METRICS, compare_results, metric_unit, replicate, summarize
+from .improve import KINDS, suggest
 from .model import RunResult
+from .shifts import DEFAULT_SHIFTS, ShiftPlan, shift_output
 from .spec import LineSpec
-from .validate import GateReport, run_gate
+from .validate import GateFailed, GateReport, run_gate
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # puts the key into os.environ
 
@@ -66,6 +70,13 @@ How you work
   result. Explain in plain words which check failed and why, and suggest a fix.
 - For what-if questions (more machines, bigger buffers), call compare_scenario. Say whether the
   change is real (significant) or could be noise, and how big it is.
+- When the user asks what to change ("how do I get more output?", "where should an extra buffer slot
+  go?"), call suggest_improvements. Report the top changes with their intervals and say which are
+  real. An extra machine usually costs far more than a buffer slot, so say which kind each one is.
+- For questions about working hours ("how many parts per shift / day / week?", "can we make 2,000
+  a week?"), call simulate_shifts. Assume parts stay in the buffers between shifts (start =
+  carry_over) unless the user says the line is emptied, and say so. Report the average per shift with
+  its interval, the number that 9 shifts in 10 reach, and, if there is a target, how often it is met.
 
 Building the spec
 - Stations go in flow order. cycle_time is the time for ONE machine to process one part.
@@ -148,6 +159,41 @@ TOOLS = [
                 },
                 "required": ["station"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "suggest_improvements",
+            "description": (
+                "Find the best single change to the current line. Tries one more machine at every station and "
+                "a bigger buffer in front of every station with a limited buffer, simulates each with the same "
+                "random numbers, and ranks them, best first, with 95% confidence intervals. "
+                "The current line is not changed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kinds": {"type": "string", "enum": list(KINDS), "description": "which changes to try (default: both)"},
+                    "buffer_slots": {
+                        "type": "integer", "minimum": 1,
+                        "description": "how many slots a buffer change adds (default: 1)",
+                    },
+                    "metric": {"type": "string", "enum": list(METRICS), "description": "default: throughput"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "simulate_shifts",
+            "description": (
+                f"Simulate {DEFAULT_SHIFTS} real working shifts of the current line, each an independent "
+                "replication: parts per shift, day and week with 95% confidence intervals, the number that 9 "
+                "shifts in 10 reach, and how often a shift reaches a target. The current line is not changed."
+            ),
+            "parameters": ShiftPlan.model_json_schema(),  # validated with the same pydantic model
         },
     },
 ]
@@ -269,6 +315,8 @@ class LineAgent:
             "set_line_spec": self._set_line_spec,
             "run_simulation": self._run_simulation,
             "compare_scenario": self._compare_scenario,
+            "suggest_improvements": self._suggest_improvements,
+            "simulate_shifts": self._simulate_shifts,
         }
         if name not in tools:
             return {"error": f"unknown tool {name!r}"}
@@ -342,6 +390,102 @@ class LineAgent:
             "significant": c.significant,
             "how_to_read": "significant = true: the 95% interval for the difference excludes 0, so the effect is real.",
         }
+
+    def _suggest_improvements(self, args: dict) -> dict:
+        if self.spec is None:
+            return {"error": "there is no line yet: call set_line_spec first"}
+        metric = args.get("metric") or "throughput"
+
+        def progress(k, total, candidate):
+            self.on_event(f"Trying {candidate.description} ({k} of {total})")
+
+        try:
+            found = suggest(
+                self.spec, self.run, metric,
+                kinds=args.get("kinds") or "both",
+                buffer_slots=args.get("buffer_slots") or 1,
+                on_try=progress,
+            )
+        except GateFailed as err:
+            return {"error": "the current line fails the validation gate", "validation_gate": _gate_dict(err.gate)}
+        except ValueError as err:  # a bad argument, or nothing to try
+            return {"error": str(err)}
+
+        best = found.best
+        self.on_event(f"Best change: {best.candidate.description}" if best else "No change makes a real improvement")
+        return {
+            "metric": metric,
+            "unit": metric_unit(self.spec, metric),
+            "current_line": str(found.baseline),
+            "ranked": [
+                {
+                    "rank": k,
+                    "change": t.candidate.description,
+                    "kind": t.candidate.kind,
+                    "scenario": str(t.comparison.scenario),
+                    "difference": str(t.comparison.difference),
+                    "relative_change": f"{t.comparison.relative_change:+.1%}",
+                    "significant": t.comparison.significant,
+                }
+                for k, t in enumerate(found.ranked, start=1)
+            ],
+            "failed_validation": [
+                {"change": t.candidate.description, "failed_checks": t.failed_checks} for t in found.failed
+            ],
+            "how_to_read": (
+                "Ranked best first. significant = true: the 95% interval for the difference excludes 0, so the "
+                "effect is real; false: it could be noise. A real change under 1% is too small to matter in "
+                "practice. Changes in failed_validation are not trustworthy."
+            ),
+        }
+
+    def _simulate_shifts(self, args: dict) -> dict:
+        if self.spec is None:
+            return {"error": "there is no line yet: call set_line_spec first"}
+        try:
+            plan = ShiftPlan.model_validate(args)
+        except ValidationError as err:
+            return {"ok": False, "errors": [e["msg"] for e in err.errors()]}
+        self.on_event(f"Simulating {DEFAULT_SHIFTS} shifts ({plan.describe()})")
+        try:
+            report = shift_output(
+                self.spec, plan, self.run(self.spec),
+                warmup=self.settings["warmup"], base_seed=self.settings["base_seed"],
+            )
+        except GateFailed as err:
+            return {"error": "the current line fails the validation gate", "validation_gate": _gate_dict(err.gate)}
+        except ValueError as err:  # e.g. times in days, or no warm-up
+            return {"error": str(err)}
+
+        days = plan.days_per_week
+        result = {
+            "shift": plan.describe(),
+            "start": {
+                "carry_over": "carry_over: parts stay in the buffers between shifts",
+                "empty": "empty: the line starts every shift empty",
+            }[plan.start],
+            "simulated_shifts": len(report.parts),
+            "parts_per_shift": f"{report.per_shift} parts",
+            "parts_per_day": f"{report.per_day} parts ({plan.shifts_per_day} shift(s))",
+            "parts_per_week": f"{report.per_week} parts ({days} day(s))",
+            "at_least_9_in_10_shifts": report.nine_in_ten,
+            "fewest_and_most_in_one_shift": [min(report.parts), max(report.parts)],
+            "long_run_rate_gives": f"{report.long_run} parts per shift",
+            "how_to_read": (
+                "Each ± is a 95% confidence interval for the average. Single shifts vary much more: see "
+                "at_least_9_in_10_shifts and fewest_and_most_in_one_shift. With start = empty, the gap to "
+                "long_run_rate_gives is the start-up loss."
+            ),
+        }
+        share = report.reaching_target
+        if share is not None:
+            result["target"] = {
+                "parts_per_shift": plan.target,
+                "shifts_reaching_it": (
+                    f"{share.hits} of {share.n} ({share.value:.0%}; 95% CI {share.low:.0%} to {share.high:.0%})"
+                ),
+            }
+        return result
 
 
 # --------------------------------------------------------------------------

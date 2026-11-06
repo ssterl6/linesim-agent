@@ -41,6 +41,7 @@ from .spec import LineSpec
 
 # Outputs of a RunResult that can be compared between scenarios.
 METRICS = ("throughput", "avg_wip", "avg_flow_time")
+HIGHER_IS_BETTER = {"throughput": True, "avg_wip": False, "avg_flow_time": False}
 
 
 def metric_unit(spec: LineSpec, metric: str) -> str:

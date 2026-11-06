@@ -19,6 +19,7 @@ between those reruns (the current spec, finished simulation runs) is kept in
 import html
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import altair as alt
@@ -28,7 +29,9 @@ from pydantic import ValidationError
 
 from linesim.agent import LineAgent, has_api_key, model_name
 from linesim.benchmark import CONTESTANTS, FIELDS, NUMBERS, TIERS, misses, saved_reports, totals
-from linesim.experiment import Estimate, compare_results, metric_unit, replicate, summarize
+from linesim.experiment import HIGHER_IS_BETTER, Estimate, compare_results, metric_unit, replicate, summarize
+from linesim.improve import candidates, suggest
+from linesim.shifts import ShiftPlan, shift_output
 from linesim.spec import LineSpec
 from linesim.validate import run_gate
 
@@ -48,7 +51,6 @@ GRID, AXIS = "#e1e0d9", "#c3c2b7"
 FONT = "system-ui, -apple-system, sans-serif"
 
 METRIC_LABELS = {"throughput": "Throughput", "avg_wip": "Average WIP", "avg_flow_time": "Flow time"}
-HIGHER_IS_BETTER = {"throughput": True, "avg_wip": False, "avg_flow_time": False}
 STATUS_BADGES = {  # validation status -> (badge color, icon, word)
     "pass": ("green", ":material/check_circle:", "Pass"),
     "warn": ("orange", ":material/warning:", "Warning"),
@@ -58,6 +60,8 @@ STEP_ICONS = {
     "set_line_spec": ":material/edit_note:",
     "run_simulation": ":material/play_circle:",
     "compare_scenario": ":material/compare_arrows:",
+    "suggest_improvements": ":material/trending_up:",
+    "simulate_shifts": ":material/schedule:",
 }
 SUGGESTIONS = {  # one-click prompts for the empty chat (handy for the demo)
     "Model my line": (
@@ -69,6 +73,11 @@ SUGGESTIONS = {  # one-click prompts for the empty chat (handy for the demo)
     "Can it keep up?": "Parts now arrive at random, about one per minute, into this line. Can it keep up?",
     "Third welder or bigger buffer?": (
         "Should I buy a third welder, or make the buffer in front of packing bigger? Compare both."
+    ),
+    "What should I change?": "What single change would raise my output the most?",
+    "Parts per week?": (
+        "We work one 8-hour shift with 30 minutes of breaks, 5 days a week. "
+        "How many parts can we count on per shift and per week?"
     ),
 }
 WELCOME = (
@@ -226,6 +235,100 @@ def replications_chart(results, tp: Estimate, unit: str) -> alt.Chart:
     return (band + mean + dots).properties(height=240)
 
 
+def improvement_rows(found, unit: str) -> pd.DataFrame:
+    """One row per ranked change, best first: the numbers behind the chart and the table."""
+    rows = []
+    for rank, t in enumerate(found.ranked, start=1):
+        c = t.comparison
+        base = c.baseline.mean
+        sign = "+" if c.difference.mean > 0 else ""
+        rows.append(
+            {
+                "Rank": rank,
+                "Change": t.candidate.description,
+                "Kind": "Machine" if t.candidate.kind == "machine" else "Buffer",
+                "New value (95% CI)": f"{c.scenario} {unit}",
+                "Difference (95% CI)": f"{sign}{c.difference} {unit}",
+                "Relative change": f"{c.relative_change:+.1%}",
+                "Verdict": "Real" if c.significant else "Could be noise",
+                "relative": c.relative_change,
+                "low": c.difference.low / base,  # the interval for the difference, as a fraction of the current value
+                "high": c.difference.high / base,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def improvements_chart(df: pd.DataFrame, metric: str) -> alt.Chart:
+    """Ranked changes: each dot is the relative change, the line through it its 95% interval.
+
+    Filled dot = a real change (its interval excludes zero); hollow = could be noise.
+    """
+    low, high = min(0.0, df["low"].min()), max(0.0, df["high"].max())
+    span = (high - low) or 0.01
+    domain = [low - 0.04 * span, high + 0.22 * span]  # room on the right for the labels
+    fmt = "+.0%" if span >= 0.05 else "+.1%"
+    y = alt.Y(
+        "Change:N", sort=list(df["Change"]), title=None,
+        axis=alt.Axis(domain=False, ticks=False, labelPadding=10, labelFontSize=13, labelColor=INK, labelLimit=260),
+    )
+    title = f"change in {METRIC_LABELS[metric].lower()} vs the current line"
+    title += "" if HIGHER_IS_BETTER[metric] else " (lower is better)"
+
+    def x(field):  # every layer shares one x scale and axis
+        return alt.X(f"{field}:Q", title=title, scale=alt.Scale(domain=domain), axis=alt.Axis(format=fmt, tickCount=6))
+
+    zero = alt.Chart(pd.DataFrame({"zero": [0.0]})).mark_rule(color=AXIS, strokeWidth=1).encode(x=x("zero"))
+    intervals = alt.Chart(df).mark_rule(color=BUSY, strokeWidth=2).encode(x=x("low"), x2="high:Q", y=y)
+    dots = alt.Chart(df).mark_circle(size=130, stroke=BUSY, strokeWidth=2, opacity=1).encode(
+        x=x("relative"), y=y,
+        fill=alt.Fill(
+            "Verdict:N", title=None,
+            scale=alt.Scale(domain=["Real", "Could be noise"], range=[BUSY, SURFACE]),
+            legend=alt.Legend(symbolType="circle", symbolStrokeColor=BUSY, symbolStrokeWidth=2),
+        ),
+        tooltip=[
+            alt.Tooltip("Change:N"), alt.Tooltip("Kind:N"), alt.Tooltip("New value (95% CI):N"),
+            alt.Tooltip("Difference (95% CI):N"), alt.Tooltip("Relative change:N"), alt.Tooltip("Verdict:N"),
+        ],
+    )
+    labels = alt.Chart(df).mark_text(align="left", dx=10, color=INK_2, fontSize=12).encode(
+        x=x("high"), y=y, text="Relative change:N",
+    )
+    return (zero + intervals + dots + labels).properties(height=alt.Step(40))
+
+
+def shifts_chart(report) -> alt.Chart:
+    """How many shifts made how many parts, with the average and the target (if any) marked."""
+    target = report.plan.target
+    df = pd.DataFrame({"parts": report.parts})
+    df["shift"] = "Shift" if target is None else ["Reaches target" if p >= target else "Misses target" for p in report.parts]
+    colors = {"Shift": BUSY} if target is None else {"Reaches target": BUSY, "Misses target": MUTED}
+    step = max(1, math.ceil((max(report.parts) - min(report.parts)) / 30))
+    bars = alt.Chart(df).mark_bar(stroke=SURFACE, strokeWidth=1, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+        x=alt.X("parts:Q", bin=alt.Bin(step=step), title="parts made in one shift"),
+        y=alt.Y("count():Q", title="shifts", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color("shift:N", title=None, scale=alt.Scale(domain=list(colors), range=list(colors.values())),
+                        legend=None if target is None else alt.Legend()),
+        tooltip=[alt.Tooltip("parts:Q", bin=alt.Bin(step=step), title="Parts"),
+                 alt.Tooltip("count():Q", title="Shifts")],
+    )
+    # (label, x, dash, row): each label gets its own row at the top, so close lines don't overlap
+    marks = [(f"average {report.per_shift.mean:,.1f}", report.per_shift.mean, [], 0)]
+    if target:
+        marks.append((f"target {target:,}", target, [5, 4], 1))
+    layers = [bars]
+    for label, x, dash, row in marks:
+        one = pd.DataFrame({"x": [x], "label": [label]})
+        layers.append(alt.Chart(one).mark_rule(color=INK, strokeWidth=2, strokeDash=dash).encode(x="x:Q"))
+        layers.append(
+            alt.Chart(one).mark_text(align="left", baseline="top", dx=5, dy=2 + 16 * row, color=INK, fontSize=12).encode(
+                x="x:Q", y=alt.value(0), text="label:N"
+            )
+        )
+    return alt.layer(*layers).properties(height=260)
+
+
 def station_table(spec: LineSpec, summary) -> pd.DataFrame:
     """Every number behind the charts, for reading exact values."""
     def pct(e: Estimate) -> str:
@@ -326,6 +429,14 @@ def step_caption(name: str, result: dict) -> str:
         return f"{icon} Ran the simulation: validation gate {'passed' if passed else 'FAILED, results withheld'}"
     if name == "compare_scenario":
         return f"{icon} Compared a what-if: {result.get('change', 'scenario')}"
+    if name == "suggest_improvements":
+        ranked = result.get("ranked", [])
+        top = f" (first: {ranked[0]['change']})" if ranked else ""
+        return f"{icon} Tried {len(ranked)} one-step changes and ranked them{top}"
+    if name == "simulate_shifts":
+        if "errors" in result:
+            return f":material/error: Shift plan rejected ({result['errors'][0]}), so the agent fixed it"
+        return f"{icon} Simulated {result.get('simulated_shifts')} shifts: {result.get('parts_per_shift')} per shift"
     return f"{icon} {name}"
 
 
@@ -448,6 +559,60 @@ def validation_tab(gate) -> None:
             st.caption(check.detail)
 
 
+def improve_tab(spec: LineSpec, settings: dict) -> None:
+    """Try every one-step change and rank them (the same code as the agent's suggest_improvements tool)."""
+    st.caption(
+        "Find the best single change: try one more machine at every station and a bigger buffer wherever "
+        "the buffer is limited, each with the same random numbers, then rank them."
+    )
+    c1, c2, _ = st.columns([1, 1, 2])
+    metric = c1.selectbox("Rank by", list(METRIC_LABELS), format_func=METRIC_LABELS.get, key="suggest_metric")
+    slots = int(c2.number_input("Slots a buffer change adds", min_value=1, max_value=50, value=1, key="suggest_slots"))
+
+    # Runs are cached, so once every change has been simulated (here or by the agent) the ranking is instant.
+    todo = candidates(spec, "both", slots)
+    cached = st.session_state.get("runs", {})
+    if not all(run_key(c.apply(spec), settings) in cached for c in todo):
+        slot = st.empty()
+        if not slot.button(f"Try all {len(todo)} changes", type="primary", icon=":material/trending_up:"):
+            return
+        slot.empty()  # the button has done its job: hide it while the results appear
+
+    label = {"text": "Simulating"}  # updated before each change is simulated, for the progress bar
+
+    def on_try(k, total, candidate):
+        label["text"] = f"Change {k} of {total}: {candidate.description}"
+
+    found = suggest(spec, lambda s: get_results(s, settings, label["text"]), metric, "both", slots, on_try)
+    unit = metric_unit(spec, metric)
+    rows = improvement_rows(found, unit)
+    if found.ranked:
+        st.altair_chart(styled(improvements_chart(rows, metric)), width="stretch", theme=None)
+
+    best = found.best
+    if best is None:
+        st.info("No single change makes a real improvement: every interval includes zero or points the wrong way.")
+    else:
+        c = best.comparison
+        size = Estimate(abs(c.difference.mean), c.difference.half_width).as_strings()[0]
+        verb = "rises" if c.difference.mean > 0 else "falls"
+        st.success(
+            f"Best change: **{best.candidate.description}**. {METRIC_LABELS[metric]} {verb} by {size} {unit} "
+            f"({c.relative_change:+.1%}), and its 95% interval excludes zero, so the effect is real."
+        )
+    for t in found.failed:
+        st.warning(f"{t.candidate.description} fails the validation gate ({', '.join(t.failed_checks)}), so it is not ranked.")
+    st.caption(
+        "Ranked by effect, not by cost: an extra machine usually costs far more than a buffer slot. "
+        "Filled dot: a real change (its interval excludes zero). Hollow dot: could be noise. "
+        "A real change under 1% is too small to matter in practice."
+    )
+    if found.ranked:
+        with st.expander("Table view"):
+            columns = ["Rank", "Change", "Kind", "New value (95% CI)", "Difference (95% CI)", "Relative change", "Verdict"]
+            st.dataframe(rows[columns], hide_index=True)
+
+
 def whatif_tab(spec: LineSpec, summary, baseline, settings: dict) -> None:
     st.caption("Change one thing, rerun with the same random numbers, and check whether the difference is real.")
     names = [s.name for s in spec.stations]
@@ -510,6 +675,100 @@ def whatif_tab(spec: LineSpec, summary, baseline, settings: dict) -> None:
         "Paired comparison with common random numbers: run k of both scenarios uses the same seed, so the noise "
         "they share cancels. That is why the interval for the change is usually narrower than either scenario's own."
     )
+
+
+START_LABELS = {"carry_over": "As the last shift left it", "empty": "Empty"}
+
+
+def shifts_tab(spec: LineSpec, steady, settings: dict) -> None:
+    st.caption(
+        "How many parts real shifts make. Each simulated shift is an independent replication, so the spread "
+        "between them is the real shift-to-shift variation. During breaks the whole line stops."
+    )
+    c1, c2, c3, c4 = st.columns(4)
+    hours = c1.number_input("Hours per shift", min_value=0.5, max_value=24.0, value=8.0, step=0.5, key="shift_hours")
+    breaks = c2.number_input("Breaks per shift (minutes)", min_value=0, max_value=600, value=30, step=5, key="shift_breaks")
+    per_day = c3.number_input("Shifts per day", min_value=1, max_value=4, value=1, key="shift_per_day")
+    days = c4.number_input("Days per week", min_value=1, max_value=7, value=5, key="shift_days")
+    c5, c6, c7 = st.columns([2, 1, 1])
+    start = c5.radio("At the start of each shift, the line is", list(START_LABELS), format_func=START_LABELS.get,
+                     horizontal=True, key="shift_start")
+    target = c6.number_input("Target parts per shift (0 = none)", min_value=0, value=0, step=10, key="shift_target")
+    n = int(c7.number_input("Shifts to simulate", min_value=20, max_value=1000, value=100, step=20, key="shift_n"))
+    try:
+        plan = ShiftPlan(hours=hours, break_minutes=breaks, shifts_per_day=per_day, days_per_week=days,
+                         start=start, target=target or None)
+    except ValidationError as err:
+        st.error(err.errors()[0]["msg"].removeprefix("Value error, "), icon=":material/error:")
+        return
+
+    # Simulated shifts are kept per line and plan. The target only changes how they are counted, so it is not part of the key.
+    reports = st.session_state.setdefault("shift_reports", {})
+    key = (run_key(spec, settings), plan.model_copy(update={"target": None}).model_dump_json(), n)
+    if key not in reports:
+        slot = st.empty()
+        if not slot.button(f"Simulate {n} shifts", type="primary", icon=":material/schedule:"):
+            st.caption(plan.describe())
+            return
+        slot.empty()  # the button has done its job: hide it while the results appear
+        bar = st.progress(0.0, text="Simulating shifts")
+        try:
+            reports[key] = shift_output(
+                spec, plan, steady, warmup=settings["warmup"], n_shifts=n, base_seed=settings["base_seed"],
+                progress=lambda done, total: bar.progress(done / total, text=f"Simulating shift {done} of {total}"),
+            )
+        except ValueError as err:  # times in days, or no warm-up for carry_over
+            st.error(str(err), icon=":material/error:")
+            return
+        finally:
+            bar.empty()
+    report = replace(reports[key], plan=plan)
+
+    per_shift, per_day_e, per_week = report.per_shift, report.per_day, report.per_week
+    tiles = [
+        tile("Parts per shift", *per_shift.as_strings(), sub=f"{plan.productive_hours:g} productive hours"),
+        tile("Parts per day", *per_day_e.as_strings(), sub=f"{plan.shifts_per_day} shift(s)"),
+        tile("Parts per week", *per_week.as_strings(), sub=f"{plan.days_per_week} day(s)"),
+        tile("Safe plan", f"{report.nine_in_ten:,}", sub="9 shifts in 10 make at least this"),
+    ]
+    share = report.reaching_target
+    if share is not None:
+        tiles.append(tile(f"Shifts reaching {plan.target:,}", f"{share.value:.0%}",
+                          sub=f"95% CI {share.low:.0%} to {share.high:.0%}"))
+    show_tiles(tiles)
+
+    st.markdown("#### Parts in each simulated shift")
+    st.altair_chart(styled(shifts_chart(report)), width="stretch", theme=None)
+
+    loss, long_run = report.startup_loss, report.long_run
+    if plan.start == "empty":
+        if loss.contains(0.0):
+            st.info(f"Starting empty makes no clear difference here: a running line would make {long_run} parts per shift.")
+        else:
+            st.info(
+                f"Starting empty costs about {loss.mean:.1f} parts per shift ({loss.mean / long_run.mean:.1%}) compared "
+                f"with a line that is already running ({long_run} parts per shift at the long-run rate): the first "
+                "parts need time to travel down the line, and the buffers have to fill up."
+            )
+    else:
+        st.caption(f"Check: the long-run rate (Results tab) gives {long_run} parts per shift; these shifts average {per_shift}.")
+    st.caption(
+        "Each ± is a 95% confidence interval for the average. Single shifts vary much more than the average does: "
+        "that is what the safe plan and the chart show."
+    )
+    with st.expander("Table view"):
+        ordered = sorted(report.parts)
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Statistic": ["Shifts simulated", "Fewest parts", "9 in 10 shifts make at least", "Median",
+                                  "Average (95% CI)", "Most parts"],
+                    "Value": [f"{len(ordered)}", f"{ordered[0]:,}", f"{report.nine_in_ten:,}",
+                              f"{ordered[len(ordered) // 2]:,}", str(per_shift), f"{ordered[-1]:,}"],
+                }
+            ),
+            hide_index=True,
+        )
 
 
 def spec_tab() -> None:
@@ -739,8 +998,8 @@ elif gate.warnings:
 else:
     st.success(f"Validation gate passed: all {len(gate.checks)} checks.", icon=":material/verified:")
 
-tab_agent, tab_results, tab_validation, tab_whatif, tab_spec, tab_benchmark = st.tabs(
-    ["Agent", "Results", "Validation", "What-if", "Spec", "Benchmark"]
+tab_agent, tab_results, tab_validation, tab_improve, tab_whatif, tab_shifts, tab_spec, tab_benchmark = st.tabs(
+    ["Agent", "Results", "Validation", "Improve", "What-if", "Shifts", "Spec", "Benchmark"]
 )
 with tab_agent:
     agent_tab(spec, settings)
@@ -751,11 +1010,21 @@ with tab_results:
         st.info("These numbers would not be trustworthy, so they are not shown.", icon=":material/visibility_off:")
 with tab_validation:
     validation_tab(gate)
+with tab_improve:
+    if gate.passed:
+        improve_tab(spec, settings)
+    else:
+        st.info("Improvements need a baseline that passes the validation gate.")
 with tab_whatif:
     if gate.passed:
         whatif_tab(spec, summary, results, settings)
     else:
         st.info("What-if comparisons need a baseline that passes the validation gate.")
+with tab_shifts:
+    if gate.passed:
+        shifts_tab(spec, results, settings)
+    else:
+        st.info("Shift numbers need a line that passes the validation gate.")
 with tab_spec:
     spec_tab()
 with tab_benchmark:
