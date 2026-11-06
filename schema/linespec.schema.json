@@ -1,0 +1,265 @@
+{
+  "$defs": {
+    "Constant": {
+      "description": "Deterministic time, e.g. an automated machine with no variability.",
+      "properties": {
+        "kind": {
+          "const": "constant",
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMinimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "title": "Constant",
+      "type": "object"
+    },
+    "Exponential": {
+      "description": "Memoryless times (coefficient of variation = 1). Classic queueing model.",
+      "properties": {
+        "kind": {
+          "const": "exponential",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mean": {
+          "exclusiveMinimum": 0,
+          "title": "Mean",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "mean"
+      ],
+      "title": "Exponential",
+      "type": "object"
+    },
+    "Lognormal": {
+      "description": "Right-skewed times (typical for manual work). Given by mean and CV.",
+      "properties": {
+        "kind": {
+          "const": "lognormal",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mean": {
+          "exclusiveMinimum": 0,
+          "title": "Mean",
+          "type": "number"
+        },
+        "cv": {
+          "description": "coefficient of variation = std dev / mean",
+          "exclusiveMinimum": 0,
+          "title": "Cv",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "mean",
+        "cv"
+      ],
+      "title": "Lognormal",
+      "type": "object"
+    },
+    "Station": {
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "machines": {
+          "default": 1,
+          "description": "identical parallel machines",
+          "minimum": 1,
+          "title": "Machines",
+          "type": "integer"
+        },
+        "cycle_time": {
+          "discriminator": {
+            "mapping": {
+              "constant": "#/$defs/Constant",
+              "exponential": "#/$defs/Exponential",
+              "lognormal": "#/$defs/Lognormal",
+              "triangular": "#/$defs/Triangular",
+              "uniform": "#/$defs/Uniform"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Constant"
+            },
+            {
+              "$ref": "#/$defs/Exponential"
+            },
+            {
+              "$ref": "#/$defs/Uniform"
+            },
+            {
+              "$ref": "#/$defs/Triangular"
+            },
+            {
+              "$ref": "#/$defs/Lognormal"
+            }
+          ],
+          "title": "Cycle Time"
+        },
+        "buffer_capacity": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "parts that can wait in front of this station; None = unlimited",
+          "title": "Buffer Capacity"
+        }
+      },
+      "required": [
+        "name",
+        "cycle_time"
+      ],
+      "title": "Station",
+      "type": "object"
+    },
+    "Triangular": {
+      "description": "Three-point estimate (optimistic / most likely / pessimistic).",
+      "properties": {
+        "kind": {
+          "const": "triangular",
+          "title": "Kind",
+          "type": "string"
+        },
+        "low": {
+          "minimum": 0,
+          "title": "Low",
+          "type": "number"
+        },
+        "mode": {
+          "exclusiveMinimum": 0,
+          "title": "Mode",
+          "type": "number"
+        },
+        "high": {
+          "exclusiveMinimum": 0,
+          "title": "High",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "low",
+        "mode",
+        "high"
+      ],
+      "title": "Triangular",
+      "type": "object"
+    },
+    "Uniform": {
+      "description": "Equally likely anywhere between low and high.",
+      "properties": {
+        "kind": {
+          "const": "uniform",
+          "title": "Kind",
+          "type": "string"
+        },
+        "low": {
+          "minimum": 0,
+          "title": "Low",
+          "type": "number"
+        },
+        "high": {
+          "exclusiveMinimum": 0,
+          "title": "High",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "low",
+        "high"
+      ],
+      "title": "Uniform",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "time_unit": {
+      "default": "minutes",
+      "title": "Time Unit",
+      "type": "string"
+    },
+    "interarrival": {
+      "anyOf": [
+        {
+          "discriminator": {
+            "mapping": {
+              "constant": "#/$defs/Constant",
+              "exponential": "#/$defs/Exponential",
+              "lognormal": "#/$defs/Lognormal",
+              "triangular": "#/$defs/Triangular",
+              "uniform": "#/$defs/Uniform"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Constant"
+            },
+            {
+              "$ref": "#/$defs/Exponential"
+            },
+            {
+              "$ref": "#/$defs/Uniform"
+            },
+            {
+              "$ref": "#/$defs/Triangular"
+            },
+            {
+              "$ref": "#/$defs/Lognormal"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "time between part arrivals; None = saturated line (always material)",
+      "title": "Interarrival"
+    },
+    "stations": {
+      "items": {
+        "$ref": "#/$defs/Station"
+      },
+      "minItems": 1,
+      "title": "Stations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "stations"
+  ],
+  "title": "LineSpec",
+  "type": "object"
+}

@@ -1,0 +1,10 @@
+simpy>=4.1
+pydantic>=2.5
+pytest>=8.0
+# Week 2: confidence intervals (t-distribution)
+scipy>=1.11
+# Dashboard (app.py); brings altair and pandas with it
+streamlit>=1.50
+# Agent (linesim/agent.py): OpenRouter speaks the OpenAI chat API; the key is read from .env
+openai>=1.40
+python-dotenv>=1.0
