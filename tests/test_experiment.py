@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from linesim.experiment import Estimate, compare, compare_results, confidence_interval, replicate, summarize
+from linesim.experiment import Estimate, compare, compare_results, confidence_interval, replicate, summarize, welch_warmup
 from linesim.spec import LineSpec
 
 
@@ -85,3 +85,41 @@ def test_compare_rejects_unknown_metric_and_unequal_lengths():
         compare_results(results, results, metric="profit")
     with pytest.raises(ValueError):
         compare_results(results, results[:1])
+
+
+# --------------------------------------------------------------------------
+# Welch's method for the warm-up
+# --------------------------------------------------------------------------
+def _filling_line():
+    # A makes a part every minute, B takes 2: the buffer of 200 fills at 0.5 parts per minute, so the
+    # line is full at about t = 400 and WIP stays at 202 from then on (200 waiting, 1 in B, 1 blocked in A).
+    return LineSpec.model_validate(
+        {
+            "name": "filling",
+            "stations": [
+                {"name": "A", "cycle_time": {"kind": "constant", "value": 1.0}},
+                {"name": "B", "cycle_time": {"kind": "constant", "value": 2.0}, "buffer_capacity": 200},
+            ],
+        }
+    )
+
+
+def test_welch_finds_when_the_line_is_full():
+    curve = welch_warmup(replicate(_filling_line(), 3, run_length=10_000, warmup=1_000))
+    assert curve.level == pytest.approx(202)
+    assert curve.settled
+    assert 400 <= curve.warmup <= 800  # full at 400; the moving average makes it a little cautious
+    assert len(curve.average) == len(curve.times) == 100
+
+
+def test_welch_says_an_overloaded_line_never_settles():
+    overloaded = LineSpec.model_validate(
+        {
+            "name": "overloaded",
+            "interarrival": {"kind": "exponential", "mean": 0.8},
+            "stations": [{"name": "S", "cycle_time": {"kind": "exponential", "mean": 1.0}}],
+        }
+    )
+    curve = welch_warmup(replicate(overloaded, 3, run_length=5_000, warmup=500))
+    assert not curve.settled
+    assert curve.warmup is None

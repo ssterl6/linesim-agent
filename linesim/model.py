@@ -28,6 +28,17 @@ Warm-up
 -------
 Everything is measured only after `warmup`. A line that starts empty is not
 in steady state; including that start-up period biases the results.
+One thing ignores the warm-up on purpose: `wip_trace`, the average WIP in
+each of TRACE_WINDOWS equal slices of the run, starting at time 0. It shows
+the line filling up, which is what Welch's method (experiment.py) needs to
+tell how long the warm-up should be.
+
+Conservation
+------------
+The model counts every part that enters and leaves during the whole run.
+At the end it also counts the parts it can find in the line (in a buffer,
+or held by a busy or blocked machine). The validation gate checks that
+in = out + inside, so a part that gets lost or duplicated is caught.
 """
 
 import math
@@ -73,6 +84,40 @@ class TimeAverage:
         return self.area / (end - self.warmup)
 
 
+TRACE_WINDOWS = 100  # number of time slices in RunResult.wip_trace
+
+
+class WindowAverages:
+    """Time-weighted average of a level in each of `n` equal windows covering [0, end].
+
+    Same idea as TimeAverage, but split over time and including the warm-up:
+    it records how the level builds up from an empty line.
+    """
+
+    def __init__(self, end: float, n: int):
+        self.width = end / n
+        self.edges = [self.width * (k + 1) for k in range(n)]  # right edge of each window
+        self.edges[-1] = end  # exact, so rounding can never push the last event past it
+        self.area = [0.0] * n  # integral of level over each window
+        self.k = 0  # window the clock is in now
+        self.last_t = 0.0
+        self.last_level = 0
+
+    def update(self, now: float, level: int) -> None:
+        # The old level held from last_t until now. Fill each window it spans.
+        while now > self.edges[self.k]:
+            self.area[self.k] += self.last_level * (self.edges[self.k] - self.last_t)
+            self.last_t = self.edges[self.k]
+            self.k += 1
+        self.area[self.k] += self.last_level * (now - self.last_t)
+        self.last_t = now
+        self.last_level = level
+
+    def means(self) -> List[float]:
+        self.update(self.edges[-1], self.last_level)  # close the final interval
+        return [a / self.width for a in self.area]
+
+
 class StateClock:
     """Accumulates time spent in each machine state, after warm-up."""
 
@@ -106,6 +151,11 @@ class RunResult:
     avg_wip: float  # time-average parts in the system
     avg_flow_time: float  # mean time in system for parts finished after warm-up
     stations: List[StationResult]
+    # Conservation counts, over the whole run (warm-up included):
+    parts_in: int  # parts that entered the line
+    parts_out: int  # parts that left it
+    parts_inside: int  # parts found in the line at the end (buffers + busy or blocked machines)
+    wip_trace: List[float]  # average WIP in each of TRACE_WINDOWS equal slices, from time 0
 
     @property
     def most_utilized(self) -> StationResult:
@@ -117,9 +167,10 @@ class RunResult:
 # The model
 # --------------------------------------------------------------------------
 class _LineModel:
-    def __init__(self, spec: LineSpec, seed: int, warmup: float):
+    def __init__(self, spec: LineSpec, seed: int, warmup: float, run_length: float):
         self.spec = spec
         self.warmup = warmup
+        self.run_length = run_length
         self.env = simpy.Environment()
         n = len(spec.stations)
 
@@ -144,6 +195,9 @@ class _LineModel:
         self.state = [[("starved", 0.0)] * st.machines for st in spec.stations]
         self.in_system = 0
         self.wip = TimeAverage(warmup)
+        self.wip_trace = WindowAverages(run_length, TRACE_WINDOWS)
+        self.parts_in = 0
+        self.parts_out = 0
         self.completed = 0
         self.flow_times: List[float] = []
 
@@ -165,13 +219,17 @@ class _LineModel:
         self.buffer_level[i].update(self.env.now, len(self.buffers[i].items))
 
     def _part_enters(self) -> Part:
+        self.parts_in += 1
         self.in_system += 1
         self.wip.update(self.env.now, self.in_system)
+        self.wip_trace.update(self.env.now, self.in_system)
         return Part(created=self.env.now)
 
     def _part_leaves(self, part: Part) -> None:
+        self.parts_out += 1
         self.in_system -= 1
         self.wip.update(self.env.now, self.in_system)
+        self.wip_trace.update(self.env.now, self.in_system)
         if self.env.now >= self.warmup:
             self.completed += 1
             self.flow_times.append(self.env.now - part.created)
@@ -212,8 +270,22 @@ class _LineModel:
                 self._buffer_changed(i + 1)
 
     # -- run ----------------------------------------------------------------
-    def run(self, run_length: float) -> RunResult:
+    def _count_inside(self) -> int:
+        """Parts in the line right now, counted where they physically are.
+
+        Deliberately not `in_system` (that is just parts_in - parts_out): an
+        independent count is what lets the conservation check catch a part
+        the flow logic lost or duplicated. A starved machine holds no part;
+        a busy or blocked one holds exactly one.
+        """
+        in_buffers = sum(len(b.items) for b in self.buffers if b is not None)
+        in_machines = sum(1 for machines in self.state for state, _ in machines if state != "starved")
+        return in_buffers + in_machines
+
+    def run(self) -> RunResult:
+        run_length = self.run_length
         self.env.run(until=run_length)
+        parts_inside = self._count_inside()  # before the states are closed below
 
         # Close every machine's open state interval at the end of the run.
         for i, st in enumerate(self.spec.stations):
@@ -248,6 +320,10 @@ class _LineModel:
             avg_wip=self.wip.mean(run_length),
             avg_flow_time=avg_flow,
             stations=stations,
+            parts_in=self.parts_in,
+            parts_out=self.parts_out,
+            parts_inside=parts_inside,
+            wip_trace=self.wip_trace.means(),
         )
 
 
@@ -257,4 +333,4 @@ def simulate(
     """Run one replication of the line and return steady-state statistics."""
     if not 0 <= warmup < run_length:
         raise ValueError("need 0 <= warmup < run_length")
-    return _LineModel(spec, seed, warmup).run(run_length)
+    return _LineModel(spec, seed, warmup, run_length).run()

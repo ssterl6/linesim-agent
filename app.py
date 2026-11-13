@@ -29,7 +29,9 @@ from pydantic import ValidationError
 
 from linesim.agent import LineAgent, has_api_key, model_name
 from linesim.benchmark import CONTESTANTS, FIELDS, NUMBERS, TIERS, misses, saved_reports, totals
-from linesim.experiment import HIGHER_IS_BETTER, Estimate, compare_results, metric_unit, replicate, summarize
+from linesim.experiment import (
+    HIGHER_IS_BETTER, Estimate, compare_results, metric_unit, replicate, summarize, welch_warmup,
+)
 from linesim.improve import candidates, suggest
 from linesim.shifts import ShiftPlan, shift_output
 from linesim.spec import LineSpec
@@ -233,6 +235,59 @@ def replications_chart(results, tp: Estimate, unit: str) -> alt.Chart:
                  alt.Tooltip("throughput:Q", title="Throughput", format=".4f")],
     )
     return (band + mean + dots).properties(height=240)
+
+
+def welch_chart(curve, warmup: float, unit: str) -> alt.Chart:
+    """Welch's method: WIP over time averaged across the replications, and where it settles."""
+    height = 280
+    n = len(curve.smoothed)
+    wide = pd.DataFrame({"time": curve.times[:n], "window": curve.average[:n], "smoothed": curve.smoothed})
+    lines = wide.melt("time", var_name="series", value_name="wip")
+    lines["series"] = lines["series"].map({"window": "Each window", "smoothed": "Moving average"})
+    colors = {"Each window": AXIS, "Moving average": BUSY}
+    x = alt.X("time:Q", title=f"time ({unit})", scale=alt.Scale(domain=[0, curve.times[-1]], nice=False))
+    y = alt.Y("wip:Q", title="parts in the system (WIP)")
+
+    # Behind the data: the warm-up the user chose (not measured) and the band that counts as settled.
+    # A line that never settles has no long-run level, so then the band and the level are left out.
+    chosen = pd.DataFrame({"start": [0.0], "end": [warmup], "label": [f"warm-up {warmup:,.0f} (not measured)"]})
+    layers = [
+        alt.Chart(chosen).mark_rect(color=INK, opacity=0.05).encode(x="start:Q", x2="end:Q"),
+        alt.Chart(chosen).mark_text(align="left", baseline="top", dx=6, dy=6, color=INK_2, fontSize=12).encode(
+            x="start:Q", y=alt.value(0), text="label:N"),
+    ]
+    if curve.settled:
+        band = pd.DataFrame({"low": [curve.level - curve.band], "high": [curve.level + curve.band]})
+        layers.append(alt.Chart(band).mark_rect(color=BUSY, opacity=0.10).encode(y="low:Q", y2="high:Q"))
+    layers.append(
+        alt.Chart(lines).mark_line(strokeWidth=2, strokeCap="round", strokeJoin="round").encode(
+            x=x, y=y,
+            color=alt.Color("series:N", title=None, scale=alt.Scale(domain=list(colors), range=list(colors.values()))),
+        )
+    )
+    if curve.settled:
+        level = pd.DataFrame({"y": [curve.level], "x": [curve.times[-1]], "label": [f"long-run WIP {curve.level:,.2f}"]})
+        layers.append(alt.Chart(level).mark_rule(color=INK_2, strokeWidth=1).encode(y="y:Q"))
+        layers.append(alt.Chart(level).mark_text(align="right", baseline="bottom", dy=-4, color=INK_2, fontSize=12)
+                      .encode(x="x:Q", y="y:Q", text="label:N"))
+        # Labelled at the bottom: WIP curves sit near the top (the axis starts at 0), so the bottom is free.
+        settled = pd.DataFrame({"x": [curve.warmup], "label": [f"settled by {curve.warmup:,.0f}"]})
+        layers.append(alt.Chart(settled).mark_rule(color=INK, strokeWidth=2).encode(x="x:Q"))
+        layers.append(alt.Chart(settled).mark_text(align="left", baseline="bottom", dx=5, dy=-6, color=INK, fontSize=12)
+                      .encode(x="x:Q", y=alt.value(height), text="label:N"))
+
+    # Hover: a hairline snaps to the nearest window and the tooltip shows both curves there.
+    hover = alt.selection_point(fields=["time"], nearest=True, on="pointerover", clear="pointerout", empty=False)
+    layers.append(
+        alt.Chart(wide).mark_rule(color=AXIS, strokeWidth=1).encode(
+            x="time:Q",
+            opacity=alt.condition(hover, alt.value(1), alt.value(0)),
+            tooltip=[alt.Tooltip("time:Q", title=f"Time ({unit})", format=",.0f"),
+                     alt.Tooltip("window:Q", title="WIP in this window", format=".2f"),
+                     alt.Tooltip("smoothed:Q", title="Moving average", format=".2f")],
+        ).add_params(hover)
+    )
+    return alt.layer(*layers).properties(height=height)
 
 
 def improvement_rows(found, unit: str) -> pd.DataFrame:
@@ -547,7 +602,12 @@ def results_tab(spec: LineSpec, summary, results) -> None:
         st.dataframe(station_table(spec, summary), hide_index=True)
 
 
-def validation_tab(gate) -> None:
+def use_warmup(value: int) -> None:
+    """Button callback. It runs before the page reruns, so it may still change the sidebar input."""
+    st.session_state.warmup = value
+
+
+def validation_tab(spec: LineSpec, gate, results, settings: dict) -> None:
     st.caption(
         "Before any number is shown, the model is checked against queueing theory. "
         "If one check fails, the results are withheld."
@@ -557,6 +617,20 @@ def validation_tab(gate) -> None:
         with st.container(border=True):
             st.markdown(f"**{check.name}** &nbsp; :{color}-badge[{icon} {word}]")
             st.caption(check.detail)
+
+    st.markdown("#### How long the line takes to fill up (Welch's method)")
+    curve = welch_warmup(results)
+    st.caption(
+        f"The line starts empty. Every replication records its WIP over time; the gray line averages "
+        f"the {len(results)} replications window by window, and the blue line smooths that with a moving "
+        "average. The blue band is the long-run level give or take its normal wobble: where the blue line "
+        "first enters it, the line has settled. The gray area is the warm-up you chose, which is not measured."
+    )
+    st.altair_chart(styled(welch_chart(curve, settings["warmup"], spec.time_unit)), width="stretch", theme=None)
+    if curve.settled and settings["warmup"] < curve.warmup:
+        value = math.ceil(curve.warmup)
+        st.button(f"Use a warm-up of {value:,} {spec.time_unit}", on_click=use_warmup, args=(value,),
+                  icon=":material/start:", type="primary")
 
 
 def improve_tab(spec: LineSpec, settings: dict) -> None:
@@ -964,12 +1038,15 @@ spec = LineSpec.model_validate_json(st.session_state.spec_text)  # always valid:
 
 with st.sidebar:
     st.markdown("#### Experiment")
+    st.session_state.setdefault("warmup", 1_000)  # the default, set here because the input has a key
     settings = {
         "n_reps": st.slider("Replications", 2, 30, 10, help="Independent runs of the same line, each with its own seed."),
         "run_length": st.number_input(f"Run length ({spec.time_unit})", min_value=1_000, max_value=500_000,
                                       value=10_000, step=1_000),
-        "warmup": st.number_input(f"Warm-up ({spec.time_unit})", min_value=0, value=1_000, step=500,
-                                  help="Simulated but not measured: the line starts empty, which is not typical."),
+        # key="warmup": the Validation tab's "Use a warm-up of ..." button sets it (see use_warmup).
+        "warmup": st.number_input(f"Warm-up ({spec.time_unit})", min_value=0, step=500, key="warmup",
+                                  help="Simulated but not measured: the line starts empty, which is not typical. "
+                                       "The Validation tab shows how long this line takes to fill up."),
         "base_seed": st.number_input("Base seed", min_value=0, value=1, help="Run k uses seed base + k."),
     }
     st.caption("Confidence intervals are 95%.")
@@ -1009,7 +1086,7 @@ with tab_results:
     else:
         st.info("These numbers would not be trustworthy, so they are not shown.", icon=":material/visibility_off:")
 with tab_validation:
-    validation_tab(gate)
+    validation_tab(spec, gate, results, settings)
 with tab_improve:
     if gate.passed:
         improve_tab(spec, settings)

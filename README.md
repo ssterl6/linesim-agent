@@ -58,7 +58,9 @@ raise my output the most?" cost $0.026). The simulations run on your computer an
 * **Line diagram**: stations, buffers and capacities, with the capacity bottleneck highlighted.
 * **Results**: throughput, WIP and flow time with 95% confidence intervals; where each
   station's time goes (busy / blocked / starved); throughput of every replication.
-* **Validation**: every check of the gate. If one fails, results are withheld.
+* **Validation**: every check of the gate. If one fails, results are withheld. Below the checks,
+  the warm-up chart (Welch's method): WIP over time averaged across the replications, where the
+  line settles, and a button to use that warm-up.
 * **Improve**: finds the best single change. It tries one more machine at every station and a
   bigger buffer wherever the buffer is limited, and ranks them with confidence intervals (the
   agent's `suggest_improvements` tool uses the same code).
@@ -69,7 +71,6 @@ raise my output the most?" cost $0.026). The simulations run on your computer an
   and week, a safe plan (what 9 shifts in 10 reach), how often a shift hits the target, and what
   starting each shift with an empty line costs (the agent's `simulate_shifts` tool).
 * **Spec**: the JSON the simulation is built from, editable and schema-checked.
-
 * **Benchmark**: the saved results of `python -m linesim.benchmark` (see below).
 
 `examples/overloaded_line.json` is there on purpose: it shows the gate refusing to report.
@@ -123,8 +124,8 @@ only in the beyond-paper tier (that is what makes an exact answer possible).
 |---|---|---|
 | `linesim/spec.py` | Pydantic schema for a line (distributions, stations, buffers) | done |
 | `linesim/model.py` | SimPy serial line, blocking after service, per-station random streams | done |
-| `linesim/experiment.py` | Replications, confidence intervals, paired comparison | done (Welch warm-up: to do) |
-| `linesim/validate.py` | Validation gate (stability, flow balance, capacity bound, Little's Law, M/M/2 engine check) | done (conservation: to do) |
+| `linesim/experiment.py` | Replications, confidence intervals, paired comparison, Welch warm-up | done |
+| `linesim/validate.py` | Validation gate (stability, flow balance, capacity bound, Little's Law, conservation, warm-up, M/M/2 engine check) | done |
 | `app.py` | Streamlit dashboard; UI only, calls the library | done |
 | `linesim/agent.py` | LLM tool-calling loop (OpenRouter), clarifying questions, what-if tools | done |
 | `linesim/improve.py` | Suggest improvements: try every one-step change, rank them (paired) | done |
@@ -145,7 +146,7 @@ only in the beyond-paper tier (that is what makes an exact answer possible).
 ## Roadmap
 
 1. Spec + model + sanity tests (done)
-2. Experiment runner, validation gate and dashboard (done, except Welch warm-up)
+2. Experiment runner, validation gate and dashboard (done)
 3. LLM layer: description to spec, clarifying questions, tool loop (done)
 4. What-if agent: bottleneck detection, scenario proposals, paired comparisons (done)
 5. Benchmark set (15 lines with exact answers) and one-shot-LLM baseline (done)

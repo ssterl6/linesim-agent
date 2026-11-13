@@ -23,10 +23,12 @@ cycle times. Subtracting pair by pair cancels most of that shared noise, so
 the interval for the difference is much tighter than the two separate
 intervals would suggest. This is called "common random numbers".
 
-Still to do
------------
-detect_warmup(): Welch's method for choosing the warm-up period. It needs the
-model to record WIP over time. Until then the warm-up is chosen by hand.
+Choosing the warm-up (Welch's method)
+-------------------------------------
+A line that starts empty takes a while to fill up; measuring that start-up
+biases the results. `welch_warmup` shows how long it takes: average the WIP
+over time across the replications, smooth the curve, and see where it levels
+off. The validation gate uses it to warn when the warm-up is too short.
 """
 
 import math
@@ -250,3 +252,79 @@ def compare(
     base = replicate(spec_a, n_reps, run_length, warmup, base_seed)
     scen = replicate(spec_b, n_reps, run_length, warmup, base_seed)
     return compare_results(base, scen, metric, level)
+
+
+# --------------------------------------------------------------------------
+# Choosing the warm-up (Welch's method)
+# --------------------------------------------------------------------------
+WELCH_TOLERANCE = 0.05  # smallest band: within 5% of the long-run WIP counts as settled
+
+
+@dataclass
+class WelchCurve:
+    """Result of welch_warmup: the curve to plot and the warm-up read from it."""
+
+    times: List[float]  # middle of each time window
+    average: List[float]  # WIP in each window, averaged across the replications
+    smoothed: List[float]  # moving average of `average` (a few windows shorter)
+    level: float  # long-run WIP: average over the second half of the run
+    band: float  # the curve counts as settled within level ± band
+    warmup: Optional[float]  # suggested warm-up; None if WIP has not settled by mid-run
+
+    @property
+    def settled(self) -> bool:
+        return self.warmup is not None
+
+
+def welch_warmup(results: Sequence[RunResult], half_window: int = 2) -> WelchCurve:
+    """Welch's method for choosing the warm-up period, plus a rule to read its graph.
+
+    1. Each replication records the average WIP in equal time windows from
+       time 0, warm-up included (`RunResult.wip_trace`, see model.py).
+    2. Average the replications window by window. Random noise shrinks; the
+       start-up shape, which every replication shares, stays.
+    3. Smooth with a centered moving average of 2w + 1 windows (w =
+       half_window). Near the start the window shrinks so it stays centered.
+    4. Read the graph. The long-run level is the average over the second half
+       of the run. The curve has settled where it first comes within `band`
+       of that level. The band is 5% of the level, or twice the curve's own
+       wobble if that is wider, so noise is not mistaken for start-up.
+
+    The wobble is measured around a straight line fitted to the second half,
+    so a line whose WIP keeps climbing (overloaded) gets a narrow band and
+    never settles in the first half. Then `warmup` is None: there is no
+    steady state yet, and the run should be longer.
+    """
+    traces = [r.wip_trace for r in results]
+    m = len(traces[0])
+    width = results[0].run_length / m
+
+    # Step 2: average across replications, window by window.
+    average = [statistics.fmean(window) for window in zip(*traces)]
+
+    # Step 3: moving average. The last w windows have no full window around them.
+    smoothed = []
+    for i in range(m - half_window):
+        k = min(i, half_window)
+        smoothed.append(statistics.fmean(average[i - k : i + k + 1]))
+
+    # Step 4: the long-run level, and the wobble around the trend of the second half.
+    half = m // 2
+    level = statistics.fmean(average[half:])
+    xs = range(half, len(smoothed))
+    trend = statistics.linear_regression(xs, smoothed[half:])
+    wobble = statistics.pstdev([y - (trend.slope * x + trend.intercept) for x, y in zip(xs, smoothed[half:])])
+    band = max(WELCH_TOLERANCE * level, 2 * wobble)
+
+    # The first window inside the band. Only the first half counts: settling later means no steady state.
+    first = next((i for i, y in enumerate(smoothed) if abs(y - level) <= band), None)
+    settled = first is not None and first < half
+
+    return WelchCurve(
+        times=[(i + 0.5) * width for i in range(m)],
+        average=average,
+        smoothed=smoothed,
+        level=level,
+        band=band,
+        warmup=(first + 1) * width if settled else None,  # end of the first settled window
+    )

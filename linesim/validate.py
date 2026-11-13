@@ -22,9 +22,12 @@ Capacity bound   throughput can never exceed the bottleneck's maximum rate.
 Little's Law     average WIP = throughput x average flow time (L = lambda * W).
                  It holds for any stable system, so a mismatch means a bug or no
                  steady state.
+Conservation     parts in = parts out + parts still in the line, in every
+                 replication. Parts are never created or lost, so any gap is a
+                 model bug.
+Warm-up          Welch's method (experiment.py) shows when the line has filled
+                 up; warns if the warm-up is shorter, or if WIP never settles.
 Engine check     the simulator reproduces a textbook M/M/2 queue (Erlang C).
-
-Not done yet: conservation (parts in = parts out + parts still in the system).
 """
 
 import math
@@ -33,7 +36,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import List, Optional, Sequence
 
-from .experiment import Summary, summarize
+from .experiment import Summary, summarize, welch_warmup
 from .model import RunResult, simulate
 from .spec import LineSpec
 from .theory import erlang_c_wip
@@ -138,6 +141,48 @@ def check_littles_law(summary: Summary, results: Sequence[RunResult]) -> Check:
     return Check("Little's Law", "pass", detail)
 
 
+def check_warmup(spec: LineSpec, results: Sequence[RunResult]) -> Check:
+    # A warning, never a failure: a short warm-up biases the results a little, it does not make them wrong.
+    name = "Warm-up (Welch)"
+    curve = welch_warmup(results)
+    used, unit = results[0].warmup, spec.time_unit
+    if not curve.settled:
+        return Check(
+            name,
+            "warn",
+            f"WIP has not settled by the middle of the run (it averages {curve.level:,.2f} parts in the second "
+            "half), so there may be no steady state yet. Run longer, or check that the line can keep up.",
+        )
+    detail = f"WIP settles after about {curve.warmup:,.0f} {unit} (Welch's method); the warm-up is {used:,.0f} {unit}."
+    if used < curve.warmup:
+        return Check(
+            name,
+            "warn",
+            detail + f" Part of the start-up is being measured: raise the warm-up to at least {curve.warmup:,.0f}.",
+        )
+    return Check(name, "pass", detail)
+
+
+def check_conservation(results: Sequence[RunResult]) -> Check:
+    # An exact count, not a statistic: there is no tolerance, a single missing part fails.
+    broken = [k for k, r in enumerate(results, start=1) if r.parts_in != r.parts_out + r.parts_inside]
+    if broken:
+        r = results[broken[0] - 1]
+        return Check(
+            "Conservation",
+            "fail",
+            f"Replication {broken[0]}: {r.parts_in:,} parts entered, but {r.parts_out:,} left and "
+            f"{r.parts_inside:,} are still in the line. Parts were lost or duplicated: this is a model bug.",
+        )
+    totals = [sum(getattr(r, field) for r in results) for field in ("parts_in", "parts_out", "parts_inside")]
+    return Check(
+        "Conservation",
+        "pass",
+        f"Every replication accounts for every part: {totals[0]:,} entered = {totals[1]:,} left "
+        f"+ {totals[2]:,} still in the line at the end.",
+    )
+
+
 # --------------------------------------------------------------------------
 # Check on the simulator itself
 # --------------------------------------------------------------------------
@@ -177,6 +222,8 @@ def run_gate(spec: LineSpec, results: Sequence[RunResult], level: float = 0.95) 
         check_flow_balance(spec, summary),
         check_capacity_bound(spec, summary),
         check_littles_law(summary, results),
+        check_conservation(results),
+        check_warmup(spec, results),
         check_engine(),
     ]
     return GateReport([c for c in checks if c is not None])
