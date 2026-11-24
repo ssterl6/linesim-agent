@@ -95,28 +95,37 @@ a station name or a yes/no must match.
 `python -m linesim.benchmark --check` simulates every case's line and compares it with the
 answer key. It makes no model calls and costs nothing. Each run is saved in `results/`.
 
-### Results (run of 2026-11-04, `anthropic/claude-sonnet-5.5`, `results/benchmark-20261104-222516.json`)
+### Results (two runs, `anthropic/claude-sonnet-5.5`)
 
-| Tier | Agent | LLM alone |
-|---|---|---|
-| On paper (10 cases) | 10/10 solved, 27/27 answers right | 10/10 solved, 27/27 answers right |
-| Beyond paper (5 cases) | 5/5 solved, 11/11 answers right | 1/5 solved, 2/11 answers right |
-| Cost | $0.56 | $0.61 |
+Runs of 2026-11-04 (`results/benchmark-20261104-222516.json`) and 2026-11-12
+(`results/benchmark-20261112-233038.json`, with all five agent tools and the conservation and
+warm-up checks in the gate).
 
-* **On paper, the model needs no simulator.** It solved every textbook case exactly, including
-  two-station blocking (it set up the Markov chain in its head).
-* **Beyond paper, it guesses.** It solved the 3-station line (15 states) exactly. On larger lines
-  it was 9% to 26% off on throughput or WIP. On the buffer decision it spent its whole budget
-  reasoning and never answered. A separate single try with 16,000 tokens also ran out.
-* **The agent built the right line from the English description in 15 of 15 cases.** Each of its
-  26 graded numbers was within 2% of the exact answer (the largest gap, 1.75%, is simulation noise),
-  and each came with a confidence interval.
-* **Cost depends on the tier.** On paper, the agent costs more ($0.35 vs $0.08): it calls tools
-  where the LLM alone just answers. Beyond paper, it costs less ($0.22 vs $0.53): running a
-  simulation is cheaper than reasoning for thousands of tokens.
+| Tier | Agent (both runs) | LLM alone, Nov 4 | LLM alone, Nov 12 |
+|---|---|---|---|
+| On paper (10 cases) | 10/10 solved, 27/27 answers right | 10/10 solved, 27/27 right | 10/10 solved, 27/27 right |
+| Beyond paper (5 cases) | 5/5 solved, 11/11 answers right | 1/5 solved, 2/11 right | 2/5 solved, 7/11 right |
+| Cost | $0.56 (Nov 4), $0.64 (Nov 12) | $0.61 | $0.54 |
 
-This run predates the `suggest_improvements` tool. Caveats: one run per case (the LLM's answers vary from run to run), one model, exponential lines
-only in the beyond-paper tier (that is what makes an exact answer possible).
+* **On paper, the model needs no simulator.** In both runs it solved every textbook case exactly,
+  including two-station blocking (it set up the Markov chain in its head).
+* **Beyond paper, it guesses.** It solved the 3-station line (15 states) exactly both times. On the
+  three larger lines it was wrong both times, and always in the same direction: it put WIP 10% to
+  25% too low. That is a bias, not bad luck. Its throughput was off by up to 26% on Nov 4 and up to
+  8% on Nov 12.
+* **Its answers vary from run to run.** On the buffer decision it spent its whole 16,000-token
+  budget on Nov 4 and never answered; on Nov 12 it answered correctly in about 9,300 tokens.
+* **The agent gave the same answers in both runs** (same seeds, same simulation). It built the right
+  line from the English description in 15 of 15 cases. Each of its 26 graded numbers was within 2%
+  of the exact answer (the largest gap, 1.75%, is simulation noise), and each came with a
+  confidence interval.
+* **Cost depends on the tier.** On paper, the agent costs more ($0.40 vs $0.08 on Nov 12): it calls
+  tools where the LLM alone just answers. Beyond paper, it costs less ($0.24 vs $0.46): running a
+  simulation is cheaper than reasoning for thousands of tokens. The agent's cost rose from Nov 4 to
+  Nov 12, most likely because every call now carries two more tool definitions.
+
+Caveats: two runs per case, one model, exponential lines only in the beyond-paper tier (that is
+what makes an exact answer possible).
 
 ## Layout
 

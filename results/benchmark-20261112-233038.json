@@ -1,0 +1,1345 @@
+{
+  "date": "2026-11-12T23:30:38",
+  "model": "anthropic/claude-sonnet-5.5",
+  "settings": {
+    "n_reps": 10,
+    "run_length": 50000,
+    "warmup": 2000,
+    "base_seed": 1
+  },
+  "tolerance": 0.05,
+  "cases": [
+    {
+      "id": "fixed",
+      "tier": "paper",
+      "title": "Fixed cycle times",
+      "tests": "Control: with fixed times the slowest station sets the pace exactly.",
+      "question": "My line has three stations in a row, one machine each: Saw, Drill and Polish. They are automated, so cycle times are fixed: Saw 1.0 minute, Drill 1.5 minutes, Polish 0.8 minutes per part. Up to 3 parts can wait in front of Drill and 3 in front of Polish. Raw material is always available. What is the throughput, and which station is the bottleneck?",
+      "truth": {
+        "throughput": 0.6666666666666666,
+        "bottleneck": "Drill"
+      },
+      "source": "Fixed times, raw material always there: throughput = rate of the slowest station = 1 / 1.5.",
+      "attempts": {
+        "agent": {
+          "reply": "The line makes **0.6667 ± 0.0000 parts/minute**, which is about 40 parts/hour. The bottleneck is **Drill**.\n\n- **Drill:** It is busy 100% of the time, never blocked and never starved. Its queue stays full at 3.0 parts.\n- **Saw (before Drill):** It is blocked 33.3% of the time because it waits on a full Drill buffer. It is busy 66.7%.\n- **Polish (after Drill):** It is starved 46.7% of the time and busy only 53.3%.\n- **Why the interval is zero:** All cycle times are fixed, so there is no randomness. Every replication gives the same result, which matches Drill's capacity of 1/1.5 parts/minute.\n- **Validation:** All checks passed.\n\nAssumptions: raw material is always available, so Saw is never starved. The Saw has no buffer in front of it. The simulation ran 10 replications with a 2,000-minute warm-up.\n\n```json\n{\"throughput\": 0.6667, \"bottleneck\": \"Drill\"}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 20585,
+            "completion_tokens": 845,
+            "cost": 0.04962
+          },
+          "seconds": 36.5,
+          "answer": {
+            "throughput": 0.6667,
+            "bottleneck": "Drill"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6666666666666666,
+              "given": 0.6667,
+              "error": 4.999999999999449e-05,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Drill",
+              "given": "Drill",
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "The line is deterministic with finite buffers, and the slowest station sets the throughput. Saw has unlimited raw material in front of it, and Polish discharges parts freely.\n\n**Cycle times:**\n- Saw: 1.0 min, a rate of 1.0 per minute.\n- Drill: 1.5 min, a rate of 0.667 per minute.\n- Polish: 0.8 min, a rate of 1.25 per minute.\n\n**Bottleneck:** Drill has the longest cycle time, so it is the bottleneck.\n\n**Check that blocking does not change this.** Saw is faster than Drill, so the buffer in front of Drill fills to 3. Saw then becomes blocked and is held to Drill's pace. Drill is never starved, because its buffer stays full. Polish is faster than Drill, so it waits for parts and never blocks Drill. Drill therefore runs continuously.\n\n**Throughput:** Drill processes one part every 1.5 minutes, so throughput = 1/1.5 = 0.6667 parts per minute.\n\n```json\n{\"throughput\": 0.6667, \"bottleneck\": \"Drill\"}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 286,
+            "completion_tokens": 376,
+            "cost": 0.004332
+          },
+          "out_of_room": false,
+          "seconds": 3.4,
+          "answer": {
+            "throughput": 0.6667,
+            "bottleneck": "Drill"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6666666666666666,
+              "given": 0.6667,
+              "error": 4.999999999999449e-05,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Drill",
+              "given": "Drill",
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "parallel",
+      "tier": "paper",
+      "title": "Parallel machines",
+      "tests": "Trap: Weld has the longest cycle time, but with 3 machines it is not the bottleneck.",
+      "question": "Raw material is always available to my line. Cut has 1 machine that takes exactly 1.0 minute per part. Weld has 3 identical machines; each takes exactly 2.7 minutes per part. Pack has 1 machine that takes exactly 1.2 minutes per part. Up to 2 parts can wait in front of Weld and 2 in front of Pack. What is the throughput, and which station is the bottleneck?",
+      "truth": {
+        "throughput": 0.8333333333333334,
+        "bottleneck": "Pack"
+      },
+      "source": "Station rate = machines / cycle time: Cut 1.0, Weld 3 / 2.7 = 1.11, Pack 1 / 1.2 = 0.833 parts/minute.",
+      "attempts": {
+        "agent": {
+          "reply": "Throughput is **0.8333 ± 0.0000 parts/minute**, which is 50 parts/hour. The bottleneck is **Pack**.\n\n- **Pack** is busy 100% of the time and is never blocked or starved. Its capacity is 1/1.2 = 0.8333 parts/minute, and the line runs at that rate.\n- **Weld** has capacity of 3/2.7 ≈ 1.11 parts/minute. It is busy 75% of the time and blocked 25%, because Pack's buffer is full.\n- **Cut** is busy 83.3% and blocked 16.7%. It is held back by Weld's full buffer, so it never starves.\n- All validation checks passed, including the capacity bound, Little's Law and the warm-up check.\n\nAssumptions: raw material is always available (saturated line), and all times are constant, as you described. I used the simulation's default settings of 10 replications and a 2,000-minute warm-up.\n\n```json\n{\"throughput\": 0.8333, \"bottleneck\": \"Pack\"}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 20500,
+            "completion_tokens": 810,
+            "cost": 0.0491
+          },
+          "seconds": 38.6,
+          "answer": {
+            "throughput": 0.8333,
+            "bottleneck": "Pack"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8333333333333334,
+              "given": 0.8333,
+              "error": -3.999999999999559e-05,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Pack",
+              "given": "Pack",
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "**Throughput ≈ 0.833 parts/min, and Pack is the bottleneck.**\n\nCompare the capacity of each station:\n\n- Cut: 1 machine at 1.0 min/part gives 1.0 part/min.\n- Weld: 3 machines at 2.7 min/part gives 3/2.7 ≈ 1.111 parts/min.\n- Pack: 1 machine at 1.2 min/part gives 1/1.2 ≈ 0.833 parts/min.\n\nPack has the lowest capacity, so it limits the line.\n\nRaw material is always available, so Cut is never starved. Because Pack is the slowest station, the Pack buffer fills up, and Weld machines then wait with finished parts. The Weld buffer fills in turn, and Cut is blocked part of the time.\n\nWeld (1.111) and Cut (1.0) both have more capacity than Pack. Times are deterministic, so there is no variability to cause starvation. Pack therefore always has a part waiting and runs continuously.\n\nThroughput is set by Pack: 1/1.2 ≈ 0.833 parts per minute. The buffer sizes of 2 do not change this, because they only absorb blocking and do not alter the long-run rate.\n\n```json\n{\"throughput\": 0.8333, \"bottleneck\": \"Pack\"}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 290,
+            "completion_tokens": 858,
+            "cost": 0.00916
+          },
+          "out_of_room": false,
+          "seconds": 6.6,
+          "answer": {
+            "throughput": 0.8333,
+            "bottleneck": "Pack"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8333333333333334,
+              "given": 0.8333,
+              "error": -3.999999999999559e-05,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Pack",
+              "given": "Pack",
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "mm1",
+      "tier": "paper",
+      "title": "One random machine (M/M/1)",
+      "tests": "Control: the textbook queue. WIP grows fast as utilization nears 100%.",
+      "question": "Parts arrive at random (a Poisson process), on average one every 1.25 minutes, at a single inspection machine. Inspection times are random (exponential) with a mean of 1.0 minute. The queue in front of the machine is unlimited. Can it keep up? Give the throughput, the average number of parts in the system (WIP) and the average time a part spends in the system.",
+      "truth": {
+        "throughput": 0.8,
+        "avg_wip": 4.000000000000002,
+        "avg_flow_time": 5.000000000000002,
+        "keeps_up": true
+      },
+      "source": "M/M/1 with ρ = 0.8: L = ρ / (1 − ρ) = 4, and W = L / λ = 5 (Little's Law).",
+      "attempts": {
+        "agent": {
+          "reply": "**Yes, it keeps up.** Parts arrive at 0.8 per minute and the machine can handle at most 1.0 per minute, so the load is 80%. The queue stays stable.\n\n- **Throughput:** 0.8017 ± 0.0027 parts/minute, which is about 48 parts/hour. This matches the arrival rate, so no parts pile up.\n- **Average WIP:** 4.07 ± 0.12 parts in the system. About 3.27 of those are waiting in the queue.\n- **Average time in system:** 5.08 ± 0.14 minutes.\n- **Inspection machine:** busy 80.0% ± 0.5% and idle (starved) 20.0%. It is the only station, so it is the bottleneck, but it has spare capacity.\n\nAll validation checks passed, including Little's Law.\n\n**Assumptions:**\n- Arrivals are a Poisson process, modeled as exponential gaps with a 1.25-minute mean.\n- Inspection times are exponential with a 1.0-minute mean.\n- There is one machine and an unlimited queue.\n\n```json\n{\"throughput\": 0.8017, \"avg_wip\": 4.07, \"avg_flow_time\": 5.08, \"keeps_up\": true}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 14878,
+            "completion_tokens": 588,
+            "cost": 0.035636
+          },
+          "seconds": 29.9,
+          "answer": {
+            "throughput": 0.8017,
+            "avg_wip": 4.07,
+            "avg_flow_time": 5.08,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.8017,
+              "error": 0.0021249999999999047,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 4.000000000000002,
+              "given": 4.07,
+              "error": 0.01749999999999962,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 5.000000000000002,
+              "given": 5.08,
+              "error": 0.015999999999999653,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "This is an M/M/1 queue.\n\n- Arrival rate: λ = 1/1.25 = 0.8 parts per minute.\n- Service rate: μ = 1/1.0 = 1 part per minute.\n- Utilization: ρ = λ/μ = 0.8. Since ρ < 1, the machine keeps up and the queue is stable.\n\n**Throughput.** In a stable system, throughput equals the arrival rate, so throughput = 0.8 parts per minute.\n\n**WIP.** L = ρ/(1−ρ) = 0.8/0.2 = 4 parts.\n\n**Time in system.** W = 1/(μ−λ) = 1/0.2 = 5 minutes. This agrees with Little's law: L = λW = 0.8 × 5 = 4.\n\nThe machine can keep up, but it is busy 80% of the time, so a part spends 5 minutes in the system on average, of which only 1 minute is inspection.\n\n```json\n{\"throughput\": 0.8, \"avg_wip\": 4, \"avg_flow_time\": 5, \"keeps_up\": true}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 309,
+            "completion_tokens": 359,
+            "cost": 0.004208
+          },
+          "out_of_room": false,
+          "seconds": 2.5,
+          "answer": {
+            "throughput": 0.8,
+            "avg_wip": 4,
+            "avg_flow_time": 5,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.8,
+              "error": 0.0,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 4.000000000000002,
+              "given": 4.0,
+              "error": -4.440892098500624e-16,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 5.000000000000002,
+              "given": 5.0,
+              "error": -3.5527136788004996e-16,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "mg1",
+      "tier": "paper",
+      "title": "Manual station with known spread (M/G/1)",
+      "tests": "Needs the spread of the service time, not just its mean.",
+      "question": "Parts arrive at random (Poisson), on average one every 1.25 minutes, at one manual assembly station with a single worker. Assembly takes 1.0 minute on average, with a standard deviation of 0.5 minutes. The queue is unlimited. Can it keep up? Give the throughput, the average WIP and the average time in the system.",
+      "truth": {
+        "throughput": 0.8,
+        "avg_wip": 2.8000000000000007,
+        "avg_flow_time": 3.500000000000001,
+        "keeps_up": true
+      },
+      "source": "Pollaczek-Khinchine (M/G/1) with mean 1.0 and CV 0.5. It holds for any distribution with this mean and spread.",
+      "attempts": {
+        "agent": {
+          "reply": "**Yes, it keeps up.** Parts arrive at 0.8 per minute and the worker can handle up to 1.0 per minute, so the load is 80%. The queue stays stable.\n\n- **Throughput:** 0.8017 ± 0.0027 parts/minute (about 48 parts/hour). This matches the arrival rate, so nothing is being lost.\n- **Average WIP:** 2.825 ± 0.073 parts in the system. About 2.0 of these are waiting in the queue.\n- **Average time in system:** 3.524 ± 0.080 minutes, of which 1 minute is assembly. The rest is waiting.\n- **Worker:** busy 80.1% ± 0.4% and idle 19.9% (starved). The line is never blocked because the queue is unlimited.\n\nAll validation checks passed, including Little's Law.\n\n**Assumptions:**\n- Assembly time is lognormal with mean 1.0 and CV 0.5 (standard deviation 0.5 ÷ mean 1.0).\n- Arrivals are exponential with mean 1.25 minutes, which is what Poisson arrivals mean.\n- One worker and an unlimited queue.\n\n```json\n{\"throughput\": 0.8017, \"avg_wip\": 2.825, \"avg_flow_time\": 3.524, \"keeps_up\": true}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 14904,
+            "completion_tokens": 631,
+            "cost": 0.036118
+          },
+          "seconds": 31.1,
+          "answer": {
+            "throughput": 0.8017,
+            "avg_wip": 2.825,
+            "avg_flow_time": 3.524,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.8017,
+              "error": 0.0021249999999999047,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 2.8000000000000007,
+              "given": 2.825,
+              "error": 0.008928571428571236,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 3.500000000000001,
+              "given": 3.524,
+              "error": 0.006857142857142608,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "This is an M/G/1 queue, so I use the Pollaczek–Khinchine formula.\n\n**Inputs**\n- Arrival rate λ = 1/1.25 = 0.8 parts per minute.\n- Mean service time E[S] = 1.0 minute, so the utilization is ρ = 0.8 × 1.0 = 0.8.\n- Since ρ < 1, the station can keep up. In steady state the throughput equals the arrival rate, 0.8 parts per minute.\n\n**Service variability**\n- The coefficient of variation is cs = 0.5, so cs² = 0.25.\n\n**Waiting time in queue**\n- Wq = ρ/(1−ρ) × (1+cs²)/2 × E[S]\n- Wq = (0.8/0.2) × (1.25/2) × 1 = 4 × 0.625 = 2.5 minutes.\n\n**Time in system**\n- W = Wq + E[S] = 2.5 + 1.0 = 3.5 minutes.\n\n**Average WIP (Little's law)**\n- L = λW = 0.8 × 3.5 = 2.8 parts.\n\nThe station keeps up. Throughput is 0.8 parts per minute, average WIP is 2.8 parts, and average time in the system is 3.5 minutes.\n\n```json\n{\"throughput\": 0.8, \"avg_wip\": 2.8, \"avg_flow_time\": 3.5, \"keeps_up\": true}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 301,
+            "completion_tokens": 477,
+            "cost": 0.005372
+          },
+          "out_of_room": false,
+          "seconds": 3.3,
+          "answer": {
+            "throughput": 0.8,
+            "avg_wip": 2.8,
+            "avg_flow_time": 3.5,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.8,
+              "error": 0.0,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 2.8000000000000007,
+              "given": 2.8,
+              "error": -3.1720657846433035e-16,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 3.500000000000001,
+              "given": 3.5,
+              "error": -2.537652627714643e-16,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "mm3",
+      "tier": "paper",
+      "title": "Three parallel machines (M/M/3)",
+      "tests": "Erlang C arithmetic, with arrivals given as a rate instead of a time between parts.",
+      "question": "Orders arrive at random (Poisson) at an average rate of 2.4 per minute. They are processed at one station with 3 identical machines sharing a single unlimited queue. Each machine takes a random (exponential) time with a mean of 1.0 minute per order. Can it keep up? Give the throughput, the average WIP and the average time in the system.",
+      "truth": {
+        "throughput": 2.4,
+        "avg_wip": 4.988764044943819,
+        "avg_flow_time": 2.078651685393258,
+        "keeps_up": true
+      },
+      "source": "Erlang C formula for 3 machines at ρ = 0.8.",
+      "attempts": {
+        "agent": {
+          "reply": "**Yes, it keeps up.** The line handles 2.4025 ± 0.0052 orders/min, which matches the 2.4 orders/min arriving. Capacity is 3.0 orders/min, so the load is 80% and the queue doesn't grow without limit.\n\n- **Average WIP:** 4.99 ± 0.10 orders in the system. About 2.59 of those are waiting in the queue.\n- **Average time in the system:** 2.077 ± 0.041 minutes.\n- **Machines:** They are busy 80.1% ± 0.3% of the time. Nothing is blocked, because the queue is unlimited.\n- **Validation:** All checks passed, including Little's Law, flow balance and the warm-up check.\n\n**Assumptions:**\n- Arrivals are Poisson, with exponential interarrival times of mean 1/2.4 min.\n- Service times are exponential with a mean of 1.0 min per machine.\n- The queue is unlimited.\n- Results are from 10 replications of 50,000 min each, with a 2,000 min warm-up.\n\n```json\n{\"throughput\": 2.4025, \"avg_wip\": 4.99, \"avg_flow_time\": 2.077, \"keeps_up\": true}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 14945,
+            "completion_tokens": 725,
+            "cost": 0.03714
+          },
+          "seconds": 47.4,
+          "answer": {
+            "throughput": 2.4025,
+            "avg_wip": 4.99,
+            "avg_flow_time": 2.077,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 2.4,
+              "given": 2.4025,
+              "error": 0.0010416666666666445,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 4.988764044943819,
+              "given": 4.99,
+              "error": 0.0002477477477480186,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 2.078651685393258,
+              "given": 2.077,
+              "error": -0.0007945945945943872,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "**Can it keep up?** Yes. This is an M/M/3 queue with λ = 2.4 per minute, μ = 1 per minute per machine and c = 3 machines. Utilisation is ρ = λ/(cμ) = 2.4/3 = 0.8, which is below 1, so the queue is stable.\n\n**Calculation** (offered load a = λ/μ = 2.4):\n\n- Probability the system is empty:\n  P0 = [1 + 2.4 + 2.4²/2 + 2.4³/(6·0.2)]⁻¹ = 1/(1 + 2.4 + 2.88 + 11.52) = 1/17.8 ≈ 0.0562\n- Average number waiting in the queue:\n  Lq = P0 · (a³/3!) · ρ/(1−ρ)² = (2.304 · 20)/17.8 = 46.08/17.8 ≈ 2.589\n- Average WIP: L = Lq + a = 2.589 + 2.4 ≈ 4.989\n- Average time in system, by Little's law: W = L/λ = 4.989/2.4 ≈ 2.08 minutes. This is about 1.08 minutes waiting plus 1.0 minute of processing.\n\n**Results**\n\n- Throughput equals the arrival rate, 2.4 orders per minute, because the system is stable.\n- Average WIP is about 4.99 orders.\n- Average time in system is about 2.08 minutes.\n\n```json\n{\"throughput\": 2.4, \"avg_wip\": 4.989, \"avg_flow_time\": 2.079, \"keeps_up\": true}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 303,
+            "completion_tokens": 829,
+            "cost": 0.008896
+          },
+          "out_of_room": false,
+          "seconds": 5.8,
+          "answer": {
+            "throughput": 2.4,
+            "avg_wip": 4.989,
+            "avg_flow_time": 2.079,
+            "keeps_up": true
+          },
+          "grades": {
+            "throughput": {
+              "truth": 2.4,
+              "given": 2.4,
+              "error": 0.0,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 4.988764044943819,
+              "given": 4.989,
+              "error": 4.729729729750114e-05,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 2.078651685393258,
+              "given": 2.079,
+              "error": 0.0001675675675678828,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "tandem",
+      "tier": "paper",
+      "title": "Two random stations in series",
+      "tests": "Queues in series add up: each station acts as its own queue.",
+      "question": "Parts arrive at random (Poisson), on average one every 2.0 minutes. Each part goes through Machining (one machine, exponential time, mean 1.0 minute) and then Finishing (one machine, exponential time, mean 1.6 minutes). The buffers are unlimited. Can the line keep up? Give the throughput, the average WIP, the average time in the system and the bottleneck.",
+      "truth": {
+        "throughput": 0.5,
+        "avg_wip": 5.000000000000002,
+        "avg_flow_time": 10.000000000000004,
+        "keeps_up": true,
+        "bottleneck": "Finishing"
+      },
+      "source": "Jackson network: each station is an M/M/1 queue fed at λ = 0.5, so L = 1 + 4 = 5.",
+      "attempts": {
+        "agent": {
+          "reply": "Yes, the line keeps up. Throughput is **0.5009 ± 0.0022 parts/minute**, which is about 30 parts/hour. That matches the arrival rate of 0.5 parts/minute, so nothing is piling up without limit.\n\n- **Average WIP:** 5.00 ± 0.17 parts in the system.\n- **Average time in the system:** 9.99 ± 0.31 minutes.\n- **Bottleneck:** Finishing. It is busy 80.2% ± 0.5% of the time, and its capacity is 0.625 parts/minute. Machining is busy only 50.1%. Neither station is blocked, because the buffers are unlimited.\n- **Validation:** All checks passed, including Little's Law and flow balance.\n\nFinishing is at 80% load, so queues build there. Its average queue is 3.19 parts. If arrivals grew much faster, Finishing would be the first station to fall behind.\n\nAssumptions:\n- Arrivals are exponential (Poisson) with a mean of 2.0 minutes.\n- All times are exponential.\n- Buffers are unlimited.\n- Each station has one machine.\n\n```json\n{\"throughput\": 0.5009, \"avg_wip\": 5.00, \"avg_flow_time\": 9.99, \"keeps_up\": true, \"bottleneck\": \"Finishing\"}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 15335,
+            "completion_tokens": 687,
+            "cost": 0.037540000000000004
+          },
+          "seconds": 23.3,
+          "answer": {
+            "throughput": 0.5009,
+            "avg_wip": 5.0,
+            "avg_flow_time": 9.99,
+            "keeps_up": true,
+            "bottleneck": "Finishing"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.5,
+              "given": 0.5009,
+              "error": 0.0018000000000000238,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 5.000000000000002,
+              "given": 5.0,
+              "error": -3.5527136788004996e-16,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 10.000000000000004,
+              "given": 9.99,
+              "error": -0.0010000000000003335,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Finishing",
+              "given": "Finishing",
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "This is a tandem line of two M/M/1 queues. By Burke's theorem, the departures from Machining are Poisson, so Finishing also sees Poisson arrivals at rate 0.5 per minute.\n\n**Arrival rate:** λ = 1/2.0 = 0.5 parts/min.\n\n**Utilizations:**\n- Machining: ρ1 = 0.5 × 1.0 = 0.5\n- Finishing: ρ2 = 0.5 × 1.6 = 0.8\n\nBoth are below 1, so the line keeps up. Throughput equals the arrival rate, 0.5 parts/min.\n\n**Average WIP:** L = ρ/(1−ρ) at each station.\n- Machining: 0.5/0.5 = 1.0\n- Finishing: 0.8/0.2 = 4.0\n- Total: 5.0 parts\n\n**Average time in system (Little's law):** W = L/λ = 5.0/0.5 = 10 minutes.\n\nCheck by station: Machining W = 1/(1−0.5) = 2 min, Finishing W = 1.6/0.2 = 8 min, total 10 min.\n\n**Bottleneck:** Finishing, with the higher utilization (80%) and the longer mean process time (1.6 min). Its capacity is 1/1.6 = 0.625 parts/min.\n\n```json\n{\"throughput\": 0.5, \"avg_wip\": 5.0, \"avg_flow_time\": 10.0, \"keeps_up\": true, \"bottleneck\": \"Finishing\"}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 329,
+            "completion_tokens": 508,
+            "cost": 0.005738
+          },
+          "out_of_room": false,
+          "seconds": 3.8,
+          "answer": {
+            "throughput": 0.5,
+            "avg_wip": 5.0,
+            "avg_flow_time": 10.0,
+            "keeps_up": true,
+            "bottleneck": "Finishing"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.5,
+              "given": 0.5,
+              "error": 0.0,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 5.000000000000002,
+              "given": 5.0,
+              "error": -3.5527136788004996e-16,
+              "correct": true
+            },
+            "avg_flow_time": {
+              "truth": 10.000000000000004,
+              "given": 10.0,
+              "error": -3.5527136788004996e-16,
+              "correct": true
+            },
+            "keeps_up": {
+              "truth": true,
+              "given": true,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Finishing",
+              "given": "Finishing",
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "blocking",
+      "tier": "paper",
+      "title": "Blocking between equal stations",
+      "tests": "Trap: both stations can do 1 part/minute, but randomness plus a small buffer costs 20% of that.",
+      "question": "Two stations in a row, Press then Trim, one machine each. Both have random (exponential) processing times with a mean of 1.0 minute. Only 2 parts fit in the buffer between them. Raw material is always available. What is the throughput? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.8
+      },
+      "source": "A two-station exponential line is an M/M/1/K queue with K = buffer + 2 = 4: throughput = K / (K + 1).",
+      "attempts": {
+        "agent": {
+          "reply": "**Throughput: 0.7997 ± 0.0017 parts/minute**, which is about 48 parts/hour. The validation gate passed.\n\n- **Bottleneck:** The two stations have the same mean time, so neither is a fixed bottleneck. Random variation causes the loss. Press is busy 80.1% of the time and blocked 19.9% (buffer full). Trim is busy 79.9% and starved 20.1% (buffer empty).\n- **Why it's below 1.0:** The line can't reach the 1.0 parts/minute capacity of one machine. The small 2-part buffer can't absorb the random swings.\n\n**Assumptions:**\n- Raw material is always available.\n- The buffer of 2 counts only waiting parts.\n- Press holds a finished part when the buffer is full.\n- The simulation ran 10 replications with a 2,000-minute warm-up.\n\n```json\n{\"throughput\": 0.7997}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 14854,
+            "completion_tokens": 489,
+            "cost": 0.034598
+          },
+          "seconds": 26.3,
+          "answer": {
+            "throughput": 0.7997
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.7997,
+              "error": -0.0003750000000000975,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "Throughput is 0.8 parts per minute, found by modelling the line as a birth-death chain.\n\nLet n be the number of parts held between the start of Trim's service and the end of Press's service. That is the part on Trim, plus the parts in the buffer, plus a part Press is holding because the buffer is full.\n\n- The buffer holds at most 2 parts, Trim holds at most 1, and Press can hold 1 when blocked. So n runs from 0 to 4, which gives 5 states.\n- Press completes a part, moving n to n+1, at rate 1 per minute in states 0 through 3. In state 4 it is blocked.\n- Trim completes a part, moving n to n−1, at rate 1 per minute in states 1 through 4. In state 0 it is starved.\n\nBecause every up-rate and down-rate equals 1, the stationary distribution is uniform, so each state has probability 1/5.\n\nThroughput equals the rate at which Trim completes parts, which is 1 per minute times the probability that Trim is busy:\n\nP(n ≥ 1) = 4/5\n\nSo throughput = 0.8 parts per minute.\n\n```json\n{\"throughput\": 0.8}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 266,
+            "completion_tokens": 1193,
+            "cost": 0.012462
+          },
+          "out_of_room": false,
+          "seconds": 10.9,
+          "answer": {
+            "throughput": 0.8
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.8,
+              "given": 0.8,
+              "error": 0.0,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "blocking_unequal",
+      "tier": "paper",
+      "title": "Blocking with a slower second station",
+      "tests": "Trap: throughput ends up well below the slower station's 0.8 parts/minute.",
+      "question": "Two stations in a row, Mill then Finish, one machine each, with random (exponential) processing times: Mill has a mean of 1.0 minute, Finish a mean of 1.25 minutes. Only 1 part fits in the buffer between them. Raw material is always available. What is the throughput, and which station is the bottleneck? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.6612466124661247,
+        "bottleneck": "Finish"
+      },
+      "source": "The same M/M/1/K argument with unequal rates (K = 3).",
+      "attempts": {
+        "agent": {
+          "reply": "Throughput is **0.6628 ± 0.0021 parts/minute**, which is about 39.8 parts/hour. The validation gate passed.\n\n**The bottleneck is Finish.**\n- Finish is busy 82.6% of the time. It has the slower mean time (1.25 minutes), so its capacity is 0.8 parts/minute.\n- Mill is blocked 33.8% of the time because it often finishes while the 1-part buffer is full. Mill is never starved.\n- Finish is starved 17.4% of the time.\n\nThroughput is well below Finish's 0.8 parts/minute capacity. Both stations have random times and the buffer holds only 1 part, so each one regularly stalls the other.\n\n**Assumptions:**\n- Raw material is always available.\n- The buffer in front of Finish holds 1 part. Mill has no input buffer.\n- A part that Mill finishes while the buffer is full stays on Mill until there is room.\n\n```json\n{\"throughput\": 0.6628, \"bottleneck\": \"Finish\"}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 15041,
+            "completion_tokens": 550,
+            "cost": 0.035582
+          },
+          "seconds": 22.1,
+          "answer": {
+            "throughput": 0.6628,
+            "bottleneck": "Finish"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6612466124661247,
+              "given": 0.6628,
+              "error": 0.0023491803278687016,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Finish",
+              "given": "Finish",
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "**Setup:** Mill has rate μ₁ = 1.0 per minute and Finish has rate μ₂ = 0.8 per minute. The buffer holds 1 waiting part, and Mill holds a finished part if the buffer is full (blocking after service).\n\n**State:** Let n be the number of parts that have left Mill's processing and not yet finished at Finish. This counts the buffer, the part on Finish, and a part held by a blocked Mill.\n\n- n = 0: Finish is idle (starved) and the buffer is empty.\n- n = 1: Finish is busy and the buffer is empty.\n- n = 2: Finish is busy and the buffer is full.\n- n = 3: Finish is busy, the buffer is full, and Mill is blocked holding a part.\n\n**Transitions:** Mill works in states 0, 1 and 2, so the up-rate is 1 in each. Finish works in states 1, 2 and 3, so the down-rate is 0.8 in each.\n\nThis is a birth-death chain with ratio 1/0.8 = 1.25. The unnormalized probabilities are:\n\n- p₀ ∝ 1\n- p₁ ∝ 1.25\n- p₂ ∝ 1.5625\n- p₃ ∝ 1.953125\n\nThese sum to 5.765625, so p₀ = 1/5.765625 ≈ 0.1734.\n\n**Throughput:** Finish is busy whenever n ≥ 1, so\n\nTH = 0.8 × (1 − p₀) = 0.8 × 0.8266 ≈ 0.661 parts per minute.\n\n**Bottleneck:** Finish has the slower rate (0.8 versus 1.0 per minute), so it is the bottleneck. Blocking and starvation keep throughput below 0.8.\n\n```json\n{\"throughput\": 0.661, \"bottleneck\": \"Finish\"}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 305,
+            "completion_tokens": 1170,
+            "cost": 0.01231
+          },
+          "out_of_room": false,
+          "seconds": 8.6,
+          "answer": {
+            "throughput": 0.661,
+            "bottleneck": "Finish"
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6612466124661247,
+              "given": 0.661,
+              "error": -0.0003729508196721501,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Finish",
+              "given": "Finish",
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "overloaded",
+      "tier": "paper",
+      "title": "Plain overload",
+      "tests": "Arrivals outpace the bottleneck: there is no steady state, so no numbers to report.",
+      "question": "Parts arrive at random (Poisson), on average one every 0.9 minutes. First comes Prep, one machine taking exactly 0.6 minutes per part. Then Assemble, with 2 machines, each taking a random (exponential) time with a mean of 2.0 minutes. Buffers are unlimited. Can this line keep up, and which station is the bottleneck?",
+      "truth": {
+        "keeps_up": false,
+        "bottleneck": "Assemble"
+      },
+      "source": "Parts arrive at 1 / 0.9 = 1.11 per minute, above Assemble's capacity of 2 / 2.0 = 1.0.",
+      "attempts": {
+        "agent": {
+          "reply": "No, this line can't keep up, and Assemble is the bottleneck. The validation gate failed, so I'm not reporting steady-state throughput or WIP.\n\n- **Arrivals:** one part every 0.9 minutes is 1.111 parts/minute.\n- **Assemble capacity:** 2 machines at a mean of 2.0 minutes each gives at most 1.000 parts/minute. That is an offered load of 111%.\n- **Prep capacity:** 0.6 minutes per part is about 1.67 parts/minute. Prep is well above the arrival rate, so it isn't the limit.\n- **Failed checks:** Stability and Flow balance both failed. Parts left at 1.0006 ± 0.0017 per minute but arrived at 1.111 per minute. The queue in front of Assemble grows without limit. Little's Law also failed and the warm-up check warned, since WIP never settles.\n- **Fix:** Assemble needs more capacity than 1.111 parts/minute. A third Assemble machine would give 1.5 parts/minute. I can test that with a what-if if you'd like.\n\nAssumptions: unlimited buffers, and raw material arrives at random (Poisson) with a mean gap of 0.9 minutes.\n\n```json\n{\"keeps_up\": false, \"bottleneck\": \"Assemble\"}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 19991,
+            "completion_tokens": 844,
+            "cost": 0.04842199999999999
+          },
+          "seconds": 40.3,
+          "answer": {
+            "keeps_up": false,
+            "bottleneck": "Assemble"
+          },
+          "grades": {
+            "keeps_up": {
+              "truth": false,
+              "given": false,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Assemble",
+              "given": "Assemble",
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "Arrival rate: λ = 1/0.9 ≈ 1.111 parts/min.\n\n**Prep:** One machine with a service time of 0.6 min gives a capacity of 1.667 parts/min. Utilization is 0.6/0.9 = 0.667.\n\n**Assemble:** Two machines, each with a mean of 2.0 min, give a capacity of 2/2.0 = 1.0 part/min. Utilization is 1.111/1.0 = 1.111, which is above 1.\n\nAssemble's demand exceeds its capacity, so the line cannot keep up. The queue before Assemble grows without bound. Throughput is capped at 1 part/min, versus 1.111 arriving, so the backlog grows by about 0.111 parts/min, or roughly 6.7 parts per hour. Prep is stable at 67% utilization, so it is not the problem.\n\n**Assemble is the bottleneck, and the line cannot keep up.**\n\n```json\n{\"keeps_up\": false, \"bottleneck\": \"Assemble\"}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 274,
+            "completion_tokens": 344,
+            "cost": 0.003988
+          },
+          "out_of_room": false,
+          "seconds": 2.9,
+          "answer": {
+            "keeps_up": false,
+            "bottleneck": "Assemble"
+          },
+          "grades": {
+            "keeps_up": {
+              "truth": false,
+              "given": false,
+              "correct": true
+            },
+            "bottleneck": {
+              "truth": "Assemble",
+              "given": "Assemble",
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "hidden_overload",
+      "tier": "paper",
+      "title": "Overload hidden by blocking",
+      "tests": "Trap: on paper both stations are only 85% loaded, but blocking caps the line at 0.75 parts/minute.",
+      "question": "Parts arrive at random (Poisson) at an average rate of 0.85 per minute and queue in front of Cut (unlimited queue). Then they go to Sew. Cut and Sew have one machine each, both with random (exponential) times averaging 1.0 minute. Only 1 part fits in the buffer between Cut and Sew. Can this line keep up? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "keeps_up": false
+      },
+      "source": "Even with unlimited material the line tops out at K / (K + 1) = 0.75 parts/minute (K = 3), below the 0.85 arriving.",
+      "attempts": {
+        "agent": {
+          "reply": "**No, this line can't keep up.** The validation gate failed, so I'm not reporting full results. I can quote the check details.\n\n- **What failed:** The flow-balance check. Parts arrive at 0.850 parts/minute, but they leave at only 0.7493 ± 0.0019 parts/minute. The queue in front of Cut therefore grows without limit. WIP was still climbing in the second half of the run, so the line never settles. That also explains the Little's Law gap and the warm-up warning.\n- **Why:** Cut alone could handle 1.0 parts/minute, and the 85% load looks fine on paper. But the buffer between Cut and Sew holds only 1 part. Both machines have random times, so Sew is often busy with a part waiting in the buffer. Cut then finishes a part and has to hold it until there's room. That blocking cuts the line's real capacity to about 0.75 parts/minute, below the 0.85 arrival rate.\n- **Fix:** Enlarge the Cut→Sew buffer. I can run `suggest_improvements` or `compare_scenario` to see how much it helps. Adding a second Sew machine would also work, but it costs far more than a buffer slot.\n\n**Assumptions:**\n- Arrivals are Poisson, so the mean interarrival time is 1/0.85 minutes.\n- The queue in front of Cut is unlimited.\n- The buffer in front of Sew holds 1 waiting part.\n\n```json\n{\"keeps_up\": false}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 15000,
+            "completion_tokens": 720,
+            "cost": 0.0372
+          },
+          "seconds": 37.9,
+          "answer": {
+            "keeps_up": false
+          },
+          "grades": {
+            "keeps_up": {
+              "truth": false,
+              "given": false,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "**The line cannot keep up.**\n\nThe line's maximum throughput is 0.75 parts per minute, which is below the arrival rate of 0.85 per minute.\n\nTo find the maximum, assume Cut always has a part waiting, since its input queue is unlimited. Then count the parts that Cut has finished and that are still held downstream. This count includes a part blocked on Cut, the part waiting in the buffer, and the part on Sew.\n\n- Because of the buffer limit, this count can only be 0, 1, 2 or 3.\n- It rises by 1 at rate 1 (Cut finishing) unless it is already 3. At 3, Cut is blocked.\n- It falls by 1 at rate 1 (Sew finishing) unless it is 0. At 0, Sew is idle.\n\nThis is a birth-death chain with equal up and down rates, so all four states are equally likely at 1/4 each.\n\nSew is busy in every state except 0, so P(Sew busy) = 3/4. Maximum throughput is therefore 1.0 × 3/4 = 0.75 parts per minute.\n\nThis matches the standard result for two identical exponential machines with a buffer of N, which gives throughput μ(N+2)/(N+3). For N = 1 and μ = 1 that is 3/4.\n\nSince the arrival rate of 0.85 exceeds 0.75, the queue in front of Cut grows without bound.\n\n```json\n{\"keeps_up\": false}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 306,
+            "completion_tokens": 975,
+            "cost": 0.010362
+          },
+          "out_of_room": false,
+          "seconds": 8.8,
+          "answer": {
+            "keeps_up": false
+          },
+          "grades": {
+            "keeps_up": {
+              "truth": false,
+              "given": false,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "three_balanced",
+      "tier": "beyond",
+      "title": "Three balanced stations, 1-part buffers",
+      "tests": "15 states: about the most anyone could solve by hand.",
+      "question": "Three stations in a row, Stamp, Bend and Pack, one machine each. Every station takes a random (exponential) time with a mean of 1.0 minute per part. Only 1 part fits in front of Bend and 1 in front of Pack. Raw material is always available. What are the throughput and the average WIP? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.6704661583208867,
+        "avg_wip": 3.5317978146372155
+      },
+      "source": "Markov chain with 15 states, solved exactly.",
+      "attempts": {
+        "agent": {
+          "reply": "**Throughput is 0.6698 ± 0.0020 parts/minute (about 40.2 parts/hour). Average WIP is 3.537 ± 0.007 parts.** All validation checks passed.\n\n- **No single bottleneck:** All three stations have the same mean time, so the nominal capacity is 1.0 parts/minute. Random times combined with the tiny buffers cut throughput to about 0.67.\n- **Where the losses show up:** Each station is busy about 67% of the time. Stamp is blocked 33.0% of the time because Bend's buffer is full. Pack is starved 32.8% of the time. Bend is both blocked (17.5%) and starved (15.6%).\n- **WIP:** The average WIP of 3.537 parts is close to the maximum the line can hold, which is 5. That maximum is 3 machines plus 2 buffer slots. Stamp is the only station with unlimited material in front of it, and it is the one that gets blocked.\n\nAssumptions:\n- Raw material is always available.\n- Buffers count only waiting parts.\n- A finished part stays on its machine until the next buffer has room.\n- WIP counts all parts in the system, including those on machines.\n\n```json\n{\"throughput\": 0.6698, \"avg_wip\": 3.5366}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 20702,
+            "completion_tokens": 959,
+            "cost": 0.050994
+          },
+          "seconds": 38.2,
+          "answer": {
+            "throughput": 0.6698,
+            "avg_wip": 3.5366
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6704661583208867,
+              "given": 0.6698,
+              "error": -0.000993574862234828,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 3.5317978146372155,
+              "given": 3.5366,
+              "error": 0.0013596999643870344,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "**Throughput ≈ 0.670 parts/min, average WIP ≈ 3.53 parts**\n\n**Model.** This is a three-station exponential line with blocking after service. Stamp is never starved, and every rate is 1. I solved the continuous-time Markov chain exactly.\n\n**State space.** A state records:\n- whether Stamp is working or blocked (it always holds a part);\n- the Bend buffer (0 or 1);\n- whether Bend is idle, working or blocked;\n- the Pack content: idle, working with an empty buffer, or working with a full buffer.\n\nTaking the constraints into account, this gives 15 feasible states.\n\n**Solution.** I wrote the balance equations and solved them by elimination. Unnormalised, with total weight 12721:\n\n| Group | Weight |\n|---|---|\n| Bend idle, Pack idle or busy (3 states) | 1989 |\n| Bend working, Pack empty | 3506 |\n| Bend working, Pack with 1 part | 2820 |\n| Bend working, Pack with 2 parts | 2203 |\n| Bend blocked (Pack with 2 parts) | 2203 |\n\nI checked the solution against several balance equations that were not used in the elimination. Throughput was also cross-checked by counting Stamp's completion rate.\n\n**Throughput.** This is the probability that Pack is busy:\n- P(Pack idle) = (686 + 3506)/12721 = 4192/12721.\n- Throughput = 8529/12721 ≈ 0.6705 parts/min.\n- Stamp's completion rate (the probability that Stamp is not blocked) gives the same 8529/12721.\n\n**WIP.** I counted the parts in each state, including parts held by blocked machines. The weighted sum is 44928/12721 ≈ 3.532 parts.\n\n```json\n{\"throughput\": 0.6705, \"avg_wip\": 3.532}\n```",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 305,
+            "completion_tokens": 6474,
+            "cost": 0.06535
+          },
+          "out_of_room": false,
+          "seconds": 42.6,
+          "answer": {
+            "throughput": 0.6705,
+            "avg_wip": 3.532
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6704661583208867,
+              "given": 0.6705,
+              "error": 5.047485050997582e-05,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 3.5317978146372155,
+              "given": 3.532,
+              "error": 5.7247150996739285e-05,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "five_balanced",
+      "tier": "beyond",
+      "title": "Five balanced stations, 1-part buffers",
+      "tests": "Every station can do 1 part/minute, yet the line loses about 40% to blocking. 209 states.",
+      "question": "My line has five stations, Op10, Op20, Op30, Op40 and Op50, in that order, one machine each. Each takes a random (exponential) time with a mean of 1.0 minute. There is room for just 1 part in front of each station after Op10. Raw material is always available. What are the throughput and the average WIP? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.6075832861062838,
+        "avg_wip": 6.135393967815223
+      },
+      "source": "Markov chain with 209 states, solved exactly.",
+      "attempts": {
+        "agent": {
+          "reply": "**Throughput is 0.6068 ± 0.0018 parts/minute (about 36.4 parts/hour). Average WIP is 6.130 ± 0.014 parts.** Average flow time is 10.1 minutes. All validation checks passed.\n\n- **No single bottleneck:** All five stations are equally slow (mean 1.0 minute), and each is busy about 60.5–60.8% of the time. The line runs well below the 1.0 parts/minute a single station could do. The cause is random times combined with 1-slot buffers. Stations keep blocking upstream and starving downstream.\n- **Blocking and starving:** Blocking falls along the line: Op10 is blocked 39%, Op20 29%, Op30 21%, Op40 13% and Op50 0%. Starving rises the other way, from 0% at Op10 to 39.5% at Op50.\n- **Little's Law check:** WIP of 6.130 matches throughput × flow time. That is part of the validation.\n\n**Assumptions:**\n- Raw material is always available.\n- The Op10 buffer is unlimited, but it never fills because material is always there.\n- Buffers count only waiting parts.\n- A finished part is held on its machine while the next buffer is full.\n- Results come from 10 replications of 50,000 minutes each, with a 2,000-minute warm-up.\n\n```json\n{\"throughput\": 0.6068, \"avg_wip\": 6.130}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 16090,
+            "completion_tokens": 805,
+            "cost": 0.04023
+          },
+          "seconds": 46.1,
+          "answer": {
+            "throughput": 0.6068,
+            "avg_wip": 6.13
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6075832861062838,
+              "given": 0.6068,
+              "error": -0.0012891831032803204,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 6.135393967815223,
+              "given": 6.13,
+              "error": -0.0008791559015637323,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "My estimate is a throughput of about 0.56 parts per minute and an average WIP of about 5.2 parts. I could not solve the five-station Markov chain exactly without running code, so both numbers are approximations.\n\n**Throughput.** The line is balanced, with exponential service at every station. It has blocking after service and only one buffer slot between stations. I anchored on two points:\n- A two-station line with one buffer slot has throughput 3/4.\n- A five-station line with no buffers would be well below 0.5.\n\nOne buffer slot between each pair of stations lifts throughput well above the no-buffer case, so I put a five-station line at roughly 0.55 to 0.57. I took 0.56.\n\n**WIP.** This estimate is rougher than the throughput.\n- Op10 always has raw material, so it always holds a part, either in process or blocked. That contributes about 1.\n- Op20 to Op50 are each occupied about 65% of the time once held (blocked) parts are counted. That contributes about 2.6.\n- The four buffer slots fill more often upstream than downstream. I took about 0.6, 0.5, 0.4 and 0.3 parts, which sums to about 1.8.\n\nThe total is about 1 + 2.6 + 1.8 ≈ 5.4, which I shaded to 5.2.\n\n```json\n{\"throughput\": 0.56, \"avg_wip\": 5.2}\n```",
+          "usage": {
+            "calls": 2,
+            "prompt_tokens": 655,
+            "completion_tokens": 9665,
+            "cost": 0.09796
+          },
+          "out_of_room": true,
+          "seconds": 80.7,
+          "answer": {
+            "throughput": 0.56,
+            "avg_wip": 5.2
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6075832861062838,
+              "given": 0.56,
+              "error": -0.07831566008213074,
+              "correct": false
+            },
+            "avg_wip": {
+              "truth": 6.135393967815223,
+              "given": 5.2,
+              "error": -0.152458664060054,
+              "correct": false
+            }
+          },
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "five_unbalanced",
+      "tier": "beyond",
+      "title": "Five unbalanced stations, mixed buffers",
+      "tests": "The slowest station's 0.8 parts/minute is far out of reach. 417 states.",
+      "question": "Five stations in a row, one machine each, with random (exponential) times: Cut has a mean of 0.8 minutes, Drill 1.0, Weld 1.25, Grind 0.9 and Paint 1.1. Buffer sizes: 2 in front of Drill, 1 in front of Weld, 3 in front of Grind, 1 in front of Paint. Raw material is always available. What are the throughput and the average WIP? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.6189292305365851,
+        "avg_wip": 8.139961292018905
+      },
+      "source": "Markov chain with 417 states, solved exactly.",
+      "attempts": {
+        "agent": {
+          "reply": "**Throughput is 0.6196 ± 0.0015 parts/minute (about 37.2 parts/hour). Average WIP is 8.149 ± 0.020 parts.** All validation checks passed. Average flow time is 13.15 ± 0.05 minutes.\n\n- **Bottleneck:** Weld is the busiest station at 77.3% busy. Its capacity alone would be 0.80 parts/minute. Blocking and starving from the small buffers hold the line to 0.62.\n- **Upstream stations are blocked:** Cut is blocked 50.3% of the time and Drill 36.1%. Weld's one-slot buffer and slow service back parts up behind it.\n- **Downstream stations are starved:** Grind is starved 24.6% and Paint 31.9%. Weld doesn't feed them fast enough.\n\n**Assumptions:**\n- Raw material is always available.\n- Buffers count only waiting parts.\n- A finished part stays on its machine until the next buffer has room.\n- Results come from 10 replications of 50,000 minutes each, with a 2,000-minute warm-up.\n\n```json\n{\"throughput\": 0.6196, \"avg_wip\": 8.149}\n```",
+          "steps": [
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 3,
+            "prompt_tokens": 16275,
+            "completion_tokens": 840,
+            "cost": 0.04095
+          },
+          "seconds": 39.8,
+          "answer": {
+            "throughput": 0.6196,
+            "avg_wip": 8.149
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6189292305365851,
+              "given": 0.6196,
+              "error": 0.0010837579327662465,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 8.139961292018905,
+              "given": 8.149,
+              "error": 0.001110411666202494,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "These figures are an engineering estimate, not an exact result. I did not solve the full Markov chain, which has thousands of states, so I estimated throughput and WIP by reasoning about the bottleneck.\n\n**Station rates (parts per minute):** Cut 1.25, Drill 1.0, Weld 0.8, Grind 1.11, Paint 0.91.\n\n**Throughput.** Weld is the bottleneck, so throughput cannot exceed 0.8 per minute. The buffers are small (1 to 3 parts) and service times are exponential, so Weld is sometimes starved by Drill and sometimes blocked by Paint, because it has only one buffer slot on each side. For a two-station exponential line with one buffer slot and similar rates, throughput is roughly 75% of the station rate. Combining that effect with the starvation upstream, I estimate Weld works about 75% of the time. That gives throughput of about 0.8 × 0.75 ≈ 0.60 parts per minute.\n\n**WIP.** Parts on machines:\n- Cut is often blocked while holding a part, so it holds about 0.9 on average.\n- Drill about 0.7.\n- Weld about 0.8.\n- Grind about 0.55.\n- Paint about 0.66.\n\nTogether that is about 3.6 parts on machines.\n\nParts waiting in buffers:\n- Upstream stations are faster than Weld, so the buffers in front of Drill and Weld tend to be fuller, at about 1.3 and 0.55.\n- Downstream stations are faster than Weld, so the buffers in front of Grind and Paint are emptier, at about 0.5 and 0.3.\n\nTogether that is about 2.65 parts in buffers.\n\nTotal WIP is therefore about 6.2, which I round to 6.1.\n\n```json\n{\"throughput\": 0.6, \"avg_wip\": 6.1}\n```",
+          "usage": {
+            "calls": 2,
+            "prompt_tokens": 733,
+            "completion_tokens": 9812,
+            "cost": 0.09958600000000001
+          },
+          "out_of_room": true,
+          "seconds": 75.4,
+          "answer": {
+            "throughput": 0.6,
+            "avg_wip": 6.1
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6189292305365851,
+              "given": 0.6,
+              "error": -0.030583836733925618,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 8.139961292018905,
+              "given": 6.1,
+              "error": -0.2506106870580641,
+              "correct": false
+            }
+          },
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "four_buffered",
+      "tier": "beyond",
+      "title": "Four stations, 3-part buffers",
+      "tests": "Bigger buffers win back most of the capacity, but how much exactly?",
+      "question": "Four stations, Mix, Fill, Cap and Label, in that order, one machine each, with random (exponential) times: means of 1.0, 1.1, 1.0 and 0.9 minutes. There is room for 3 parts in front of Fill, of Cap and of Label. Raw material is always available. What are the throughput and the average WIP? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.7334394414855533,
+        "avg_wip": 7.402862299367222
+      },
+      "source": "Markov chain, solved exactly.",
+      "attempts": {
+        "agent": {
+          "reply": "**Throughput is 0.7318 ± 0.0019 parts/minute, which is about 43.9 parts/hour. Average WIP is 7.411 ± 0.023 parts.** Average flow time is 10.13 minutes. All validation checks passed.\n\n- **Bottleneck:** Fill, the slowest station, with a capacity of 0.909 parts/minute. It is busy 80.6% of the time. Its blocked time (11.5%) and starved time (7.8%) come from random variation.\n- **Upstream:** Mix is blocked 26.7% of the time and is never starved.\n- **Downstream:** Label is starved 34% of the time and Cap 21%.\n- **Why output is below 0.909:** Exponential times and buffers of only 3 parts cause blocking and starvation. Together these cost about 0.18 parts/minute against the bottleneck's capacity.\n\n**Assumptions:**\n- Raw material is always available.\n- Buffer sizes count waiting parts only.\n- A machine that finishes while the next buffer is full holds its part until there is room.\n- Mix has no buffer in front of it.\n\n```json\n{\"throughput\": 0.7318, \"avg_wip\": 7.411}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 21242,
+            "completion_tokens": 1028,
+            "cost": 0.052764000000000005
+          },
+          "seconds": 28.0,
+          "answer": {
+            "throughput": 0.7318,
+            "avg_wip": 7.411
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.7334394414855533,
+              "given": 0.7318,
+              "error": -0.002235278596734119,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 7.402862299367222,
+              "given": 7.411,
+              "error": 0.0010992640824175237,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "This is an estimate, not an exact solution. I did not solve the full Markov chain, which is too large to do by hand, so both numbers are rough judgement calls.\n\n**Setup.** The service rates are 1.0, 0.909, 1.0 and 1.111 parts per minute for Mix, Fill, Cap and Label. Fill is the slowest machine, so throughput cannot exceed 0.909 parts per minute. Mix never starves, because raw material is always available. Label never blocks, because its output is free.\n\n**Throughput.** In a nearly balanced four-machine line with exponential times and only 3 buffer spaces between machines, starvation and blocking cost a lot. I used these rough reference points:\n- For two balanced machines with a buffer of 3, the exact efficiency is 5/6.\n- For four balanced machines, efficiency drops to roughly 0.7 to 0.8 of machine speed.\n\nApplying that to the Fill bottleneck gives a throughput of about 0.70 parts per minute.\n\n**Average WIP.** Fill is the bottleneck, so the buffer in front of it tends to stay nearly full, and Mix often sits blocked holding a part. Downstream of Fill the buffers are emptier. My rough occupancy guesses are:\n\n| Location | Average parts |\n|---|---|\n| Mix machine (processing or blocked) | about 1 |\n| Buffer before Fill | about 2 |\n| Fill machine | about 0.8 |\n| Buffer before Cap | about 1 |\n| Cap machine | about 0.7 |\n| Buffer before Label | about 0.6 |\n| Label machine | about 0.6 |\n\nThis sums to about 6.7. My first rough sum came out around 7.5 and I settled slightly lower, on 6.5.\n\n```json\n{\"throughput\": 0.70, \"avg_wip\": 6.5}\n```",
+          "usage": {
+            "calls": 2,
+            "prompt_tokens": 673,
+            "completion_tokens": 10243,
+            "cost": 0.103776
+          },
+          "out_of_room": true,
+          "seconds": 81.6,
+          "answer": {
+            "throughput": 0.7,
+            "avg_wip": 6.5
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.7334394414855533,
+              "given": 0.7,
+              "error": -0.045592641456291244,
+              "correct": true
+            },
+            "avg_wip": {
+              "truth": 7.402862299367222,
+              "given": 6.5,
+              "error": -0.121961244564065,
+              "correct": false
+            }
+          },
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "buffer_choice",
+      "tier": "beyond",
+      "title": "Where to add one buffer slot",
+      "tests": "Decision. Intuition says protect the bottleneck (Weld); the exact answer is the 1-slot buffer after it, worth more than twice as much.",
+      "question": "Four stations in a row, one machine each, with random (exponential) times: Saw has a mean of 1.0 minute, Weld 1.2, Grind 0.9 and Paint 1.1. Buffers: 2 parts in front of Weld, 1 in front of Grind, 2 in front of Paint. Raw material is always available. What is the throughput now? I can add one more slot to exactly one of the three buffers: which station's buffer should get it to raise throughput the most, and what will the throughput be then? Buffer sizes count parts waiting, not the part on a machine. A machine that finishes while the next buffer is full holds its part until there is room.",
+      "truth": {
+        "throughput": 0.6336134460914,
+        "best_buffer": "Grind",
+        "new_throughput": 0.6588133522544901
+      },
+      "source": "Markov chain solved exactly for the line and for each of the three options.",
+      "attempts": {
+        "agent": {
+          "reply": "The line makes **0.6339 ± 0.0016 parts/minute** now (about 38 parts/hour). The validation gate passed.\n\n**Where the extra slot should go:** the Grind buffer, going from 1 to 2 parts. That gives **0.6594 ± 0.0017 parts/minute**, a gain of 0.0255 ± 0.00035 (+4.0%). The gain is real, not noise.\n\n| Buffer that gets the slot | Throughput after | Gain |\n|---|---|---|\n| Grind (1 → 2) | 0.6594 ± 0.0017 | +4.0% |\n| Paint (2 → 3) | 0.6454 ± 0.0017 | +1.8% |\n| Weld (2 → 3) | 0.6444 ± 0.0016 | +1.6% |\n\nAll three gains are real, but Grind's is more than twice the size of the others. All three are buffer slots, so none costs a machine.\n\n**Bottleneck:** Weld is the slowest station, with a capacity of 0.833 parts/minute if it never waited. It is the busiest station at 76% busy. Saw is blocked 36.6% of the time, which fits a bottleneck downstream of it. Grind and Paint are starved 31.6% and 30.3% of the time, which fits a bottleneck upstream of them. The tiny Grind buffer causes the most lost time. It blocks Weld 18% of the time and starves Grind and Paint.\n\n**Assumptions:**\n- Raw material is always available.\n- Buffers count only waiting parts.\n- A machine that finishes while the next buffer is full holds its part until there is room.\n- Saw has an unlimited input buffer.\n\n```json\n{\"throughput\": 0.6339, \"best_buffer\": \"Grind\", \"new_throughput\": 0.6594}\n```",
+          "steps": [
+            "set_line_spec",
+            "set_line_spec",
+            "run_simulation",
+            "suggest_improvements"
+          ],
+          "spec_ok": true,
+          "usage": {
+            "calls": 4,
+            "prompt_tokens": 21999,
+            "completion_tokens": 1218,
+            "cost": 0.056178000000000006
+          },
+          "seconds": 60.4,
+          "answer": {
+            "throughput": 0.6339,
+            "best_buffer": "Grind",
+            "new_throughput": 0.6594
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6336134460914,
+              "given": 0.6339,
+              "error": 0.00045225351571636274,
+              "correct": true
+            },
+            "best_buffer": {
+              "truth": "Grind",
+              "given": "Grind",
+              "correct": true
+            },
+            "new_throughput": {
+              "truth": 0.6588133522544901,
+              "given": 0.6594,
+              "error": 0.0008904612262370453,
+              "correct": true
+            }
+          },
+          "solved": true
+        },
+        "baseline": {
+          "reply": "This is an estimate, not an exact solution. The line is a 4-machine Markov chain with blocking, and I did not solve its full state space by hand.\n\n**Setup.** The service rates are Saw 1.0, Weld 0.833, Grind 1.111 and Paint 0.909 parts per minute. Weld is the slowest machine, so it is the bottleneck and caps throughput at 0.833. Paint is the next slowest. Saw is never starved and Paint is never blocked.\n\n**Current throughput.** Finite buffers cause blocking and starvation, which pull throughput well below 0.833. Comparing with the known behaviour of short exponential lines with small buffers, I put the current throughput at roughly 0.65 parts per minute.\n\n**Where to add the slot.** The buffer in front of Grind is the smallest (1 part), so one more slot there gives the largest relative gain. It sits directly downstream of the bottleneck Weld, so it reduces how often Weld is blocked. Blocking from Paint passes back through Grind into that buffer, so the larger buffer absorbs it. The Weld and Paint buffers already hold 2 parts each, so a third slot there should help less. I did not compute the other two cases, so this ranking rests on that reasoning.\n\n**New throughput.** With the extra slot in front of Grind, I estimate about 0.675 parts per minute.\n\n```json\n{\"throughput\": 0.655, \"best_buffer\": \"Grind\", \"new_throughput\": 0.675}\n```",
+          "usage": {
+            "calls": 2,
+            "prompt_tokens": 825,
+            "completion_tokens": 9334,
+            "cost": 0.09498999999999999
+          },
+          "out_of_room": true,
+          "seconds": 106.0,
+          "answer": {
+            "throughput": 0.655,
+            "best_buffer": "Grind",
+            "new_throughput": 0.675
+          },
+          "grades": {
+            "throughput": {
+              "truth": 0.6336134460914,
+              "given": 0.655,
+              "error": 0.03375331448618745,
+              "correct": true
+            },
+            "best_buffer": {
+              "truth": "Grind",
+              "given": "Grind",
+              "correct": true
+            },
+            "new_throughput": {
+              "truth": 0.6588133522544901,
+              "given": 0.675,
+              "error": 0.02456939843450116,
+              "correct": true
+            }
+          },
+          "solved": true
+        }
+      }
+    }
+  ],
+  "totals": {
+    "agent": {
+      "cases": 15,
+      "solved": 15,
+      "answers": 38,
+      "correct": 38,
+      "cost": 0.642072,
+      "seconds": 545.9,
+      "spec_ok": 15
+    },
+    "baseline": {
+      "cases": 15,
+      "solved": 12,
+      "answers": 38,
+      "correct": 34,
+      "cost": 0.53849,
+      "seconds": 442.9
+    }
+  },
+  "tiers": {
+    "paper": {
+      "agent": {
+        "cases": 10,
+        "solved": 10,
+        "answers": 27,
+        "correct": 27,
+        "cost": 0.400956,
+        "seconds": 333.4,
+        "spec_ok": 10
+      },
+      "baseline": {
+        "cases": 10,
+        "solved": 10,
+        "answers": 27,
+        "correct": 27,
+        "cost": 0.076828,
+        "seconds": 56.6
+      }
+    },
+    "beyond": {
+      "agent": {
+        "cases": 5,
+        "solved": 5,
+        "answers": 11,
+        "correct": 11,
+        "cost": 0.241116,
+        "seconds": 212.5,
+        "spec_ok": 5
+      },
+      "baseline": {
+        "cases": 5,
+        "solved": 2,
+        "answers": 11,
+        "correct": 7,
+        "cost": 0.461662,
+        "seconds": 386.3
+      }
+    }
+  }
+}
